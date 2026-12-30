@@ -272,7 +272,7 @@ export function buildDagCreateParams(
   const needsGit =
     draft.workspacePolicy === 'isolated_worktree' || draft.workspacePolicy === 'readonly_base'
 
-  const nodes: RpcSendParams<'workflow.run.create'>['nodes'] = []
+  const nodes: RpcSendParams<'workflow.run.create'>['nodes'][number][] = []
   const stageNodeIds: string[][] = []
   const nodePolicyById = new Map<string, WorkspacePolicy>()
   let globalIdx = 0
@@ -321,7 +321,7 @@ export function buildDagCreateParams(
     stageNodeIds.push(idsInStage)
   }
 
-  const edges: NonNullable<RpcSendParams<'workflow.run.create'>['edges']> = []
+  const edges: NonNullable<RpcSendParams<'workflow.run.create'>['edges']>[number][] = []
   let edgeIdx = 0
   for (let s = 1; s < stageNodeIds.length; s += 1) {
     const prevStage = stageNodeIds[s - 1]

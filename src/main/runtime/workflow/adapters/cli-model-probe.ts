@@ -8,8 +8,32 @@ import type {
   WorkflowEffort
 } from '../../../../shared/workflow/workflow-types'
 import { KIRO_MODEL_LISTING_ARGS, parseKiroModelListing } from '../../../kiro/kiro-model-listing'
-import { parseAgyModelListing } from '../../../antigravity/acp/antigravity-model-listing'
+import {
+  ANTIGRAVITY_ACP_DIALECT,
+  antigravityModelChoices
+} from '../../../acp/acp-dialects/antigravity-dialect'
+import { acpModelMenuModels } from '../../../acp/options/acp-model-menu'
+import type { AgentSessionModelOption } from '#shared/agent-session/options/model-catalog/agent-session-model-option'
 import { parseCursorModels } from '../../../../shared/source-control/ai/generation/commit-message-model-parsers'
+
+/** `agy models` prints "<id>\t<name>" per model and level; the menu is the one a chat builds. */
+function parseAgyModelListing(stdout: string): AgentSessionModelOption[] {
+  const availableModels = stdout.split(/\r?\n/).flatMap((line) => {
+    const [modelId, name, ...extra] = line.split('\t').map((field) => field.trim())
+    return modelId && name && extra.length === 0 ? [{ modelId, name }] : []
+  })
+  const options = antigravityModelChoices(availableModels).map(({ id, label }) => ({
+    value: id,
+    name: label
+  }))
+  return acpModelMenuModels({
+    dialect: ANTIGRAVITY_ACP_DIALECT,
+    modelOption: { type: 'select', id: 'model', name: 'Model', currentValue: '', options },
+    effortOption: null,
+    state: { availableModels, currentModelId: '' },
+    currentModel: undefined
+  })
+}
 
 export type ProbedCliModelCatalog = {
   availableModels: CliModelDescriptor[]

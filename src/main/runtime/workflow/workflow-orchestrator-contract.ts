@@ -11,9 +11,3 @@ export type WorkflowOrchestrator = {
 export type WorkflowOrchestratorDeps = {
   host: RuntimeHost
 }
-
-export const WORKFLOW_ORCHESTRATOR_API = [
-  'getWorkflowControl',
-  'getWorkflowEngine',
-  'disposeWorkflowOrchestrator'
-] as const satisfies readonly (keyof WorkflowOrchestrator)[]

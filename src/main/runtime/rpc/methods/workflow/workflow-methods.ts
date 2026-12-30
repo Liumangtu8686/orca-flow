@@ -51,7 +51,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowRunCreateParams,
     handler: async (params, { runtime }) => {
-      const control = await runtime.getWorkflowControl()
+      const control = await runtime.parts.workflow.getWorkflowControl()
       return control.createRun(params)
     }
   }),
@@ -62,7 +62,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowRunStartParams,
     handler: async (params, ctx) => {
-      const control = await ctx.runtime.getWorkflowControl()
+      const control = await ctx.runtime.parts.workflow.getWorkflowControl()
       return control.startRun(params, callerTag(ctx))
     }
   }),
@@ -73,7 +73,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowRunReadSnapshotParams,
     handler: async ({ runId }, { runtime }) => {
-      const control = await runtime.getWorkflowControl()
+      const control = await runtime.parts.workflow.getWorkflowControl()
       return control.readSnapshot(runId)
     }
   }),
@@ -84,7 +84,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowRunListParams,
     handler: async (params, { runtime }) => {
-      const control = await runtime.getWorkflowControl()
+      const control = await runtime.parts.workflow.getWorkflowControl()
       return control.listRuns(params)
     }
   }),
@@ -95,7 +95,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowRunDeleteParams,
     handler: async (params, { runtime }) => {
-      const control = await runtime.getWorkflowControl()
+      const control = await runtime.parts.workflow.getWorkflowControl()
       return control.deleteRun(params)
     }
   }),
@@ -106,7 +106,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowRunApplyResultParams,
     handler: async (params, ctx) => {
-      const control = await ctx.runtime.getWorkflowControl()
+      const control = await ctx.runtime.parts.workflow.getWorkflowControl()
       return control.applyResult(params, callerTag(ctx))
     }
   }),
@@ -117,7 +117,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowCliListParams,
     handler: async (params, { runtime }) => {
-      const control = await runtime.getWorkflowControl()
+      const control = await runtime.parts.workflow.getWorkflowControl()
       return control.listClis(params)
     }
   }),
@@ -128,7 +128,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowNodeReadDetailParams,
     handler: async (params, { runtime }) => {
-      const control = await runtime.getWorkflowControl()
+      const control = await runtime.parts.workflow.getWorkflowControl()
       return control.readNodeDetail(params)
     }
   }),
@@ -139,7 +139,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowRunCancelParams,
     handler: async (params, ctx) => {
-      const control = await ctx.runtime.getWorkflowControl()
+      const control = await ctx.runtime.parts.workflow.getWorkflowControl()
       return control.cancelRun(params, callerTag(ctx))
     }
   }),
@@ -150,7 +150,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowNodeApproveParams,
     handler: async (params, ctx) => {
-      const control = await ctx.runtime.getWorkflowControl()
+      const control = await ctx.runtime.parts.workflow.getWorkflowControl()
       return control.approveNode(params, callerTag(ctx))
     }
   }),
@@ -161,7 +161,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowNodePauseParams,
     handler: async (params, ctx) => {
-      const control = await ctx.runtime.getWorkflowControl()
+      const control = await ctx.runtime.parts.workflow.getWorkflowControl()
       return control.pauseNode(params, callerTag(ctx))
     }
   }),
@@ -172,7 +172,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowNodeResumeParams,
     handler: async (params, ctx) => {
-      const control = await ctx.runtime.getWorkflowControl()
+      const control = await ctx.runtime.parts.workflow.getWorkflowControl()
       return control.resumeNode(params, callerTag(ctx))
     }
   }),
@@ -183,7 +183,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowNodeForceExecuteParams,
     handler: async (params, ctx) => {
-      const control = await ctx.runtime.getWorkflowControl()
+      const control = await ctx.runtime.parts.workflow.getWorkflowControl()
       return control.forceExecuteNode(params, callerTag(ctx))
     }
   }),
@@ -194,7 +194,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowNodeSkipParams,
     handler: async (params, ctx) => {
-      const control = await ctx.runtime.getWorkflowControl()
+      const control = await ctx.runtime.parts.workflow.getWorkflowControl()
       return control.skipNode(params, callerTag(ctx))
     }
   }),
@@ -205,7 +205,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowNodeRetryParams,
     handler: async (params, ctx) => {
-      const control = await ctx.runtime.getWorkflowControl()
+      const control = await ctx.runtime.parts.workflow.getWorkflowControl()
       return control.retryNode(params, callerTag(ctx))
     }
   }),
@@ -216,7 +216,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowNodeUpdateConfigParams,
     handler: async (params, ctx) => {
-      const control = await ctx.runtime.getWorkflowControl()
+      const control = await ctx.runtime.parts.workflow.getWorkflowControl()
       return control.updateNodeConfig(params, callerTag(ctx))
     }
   }),
@@ -227,7 +227,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowNodeInjectPromptParams,
     handler: async (params, ctx) => {
-      const control = await ctx.runtime.getWorkflowControl()
+      const control = await ctx.runtime.parts.workflow.getWorkflowControl()
       return control.injectPrompt(params, callerTag(ctx))
     }
   }),
@@ -238,7 +238,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowTemplateListParams,
     handler: async (_params, { runtime }) => {
-      const control = await runtime.getWorkflowControl()
+      const control = await runtime.parts.workflow.getWorkflowControl()
       return control.listTemplates()
     }
   }),
@@ -249,7 +249,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowTemplateSaveParams,
     handler: async (params, { runtime }) => {
-      const control = await runtime.getWorkflowControl()
+      const control = await runtime.parts.workflow.getWorkflowControl()
       return control.saveTemplate(params)
     }
   }),
@@ -260,7 +260,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowTemplateDeleteParams,
     handler: async ({ templateId }, { runtime }) => {
-      const control = await runtime.getWorkflowControl()
+      const control = await runtime.parts.workflow.getWorkflowControl()
       return control.deleteTemplate(templateId)
     }
   }),
@@ -271,7 +271,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowPlanGenerateParams,
     handler: async (params, ctx) => {
-      const control = await ctx.runtime.getWorkflowControl()
+      const control = await ctx.runtime.parts.workflow.getWorkflowControl()
       return control.generatePlan(params, ctx.signal)
     }
   }),
@@ -282,7 +282,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowPlanCancelParams,
     handler: async ({ requestId }, { runtime }) => {
-      const control = await runtime.getWorkflowControl()
+      const control = await runtime.parts.workflow.getWorkflowControl()
       return control.cancelPlan(requestId)
     }
   }),
@@ -293,7 +293,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowPrefsGetPlannerModelParams,
     handler: async (_params, { runtime }) => {
-      const control = await runtime.getWorkflowControl()
+      const control = await runtime.parts.workflow.getWorkflowControl()
       return control.getPlannerModelPref()
     }
   }),
@@ -304,7 +304,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowPrefsSetPlannerModelParams,
     handler: async (params, { runtime }) => {
-      const control = await runtime.getWorkflowControl()
+      const control = await runtime.parts.workflow.getWorkflowControl()
       return control.setPlannerModelPref(params)
     }
   }),
@@ -315,7 +315,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowSkillsListParams,
     handler: async (params, { runtime }) => {
-      const control = await runtime.getWorkflowControl()
+      const control = await runtime.parts.workflow.getWorkflowControl()
       return control.listSkills(params)
     }
   }),
@@ -326,7 +326,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowRunGetBoardParams,
     handler: async ({ runId }, { runtime }) => {
-      const control = await runtime.getWorkflowControl()
+      const control = await runtime.parts.workflow.getWorkflowControl()
       return control.getRunBoard(runId)
     }
   }),
@@ -337,7 +337,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowRunAppendBoardEntryParams,
     handler: async (params, { runtime }) => {
-      const control = await runtime.getWorkflowControl()
+      const control = await runtime.parts.workflow.getWorkflowControl()
       return control.appendBoardEntry(params)
     }
   }),
@@ -348,7 +348,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowRunUpdateBoardEntryParams,
     handler: async (params, { runtime }) => {
-      const control = await runtime.getWorkflowControl()
+      const control = await runtime.parts.workflow.getWorkflowControl()
       return control.updateBoardEntry(params)
     }
   }),
@@ -359,7 +359,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowAutonomousReplyParams,
     handler: async (params, ctx) => {
-      const control = await ctx.runtime.getWorkflowControl()
+      const control = await ctx.runtime.parts.workflow.getWorkflowControl()
       return control.replyAutonomous(params, callerTag(ctx))
     }
   }),
@@ -370,7 +370,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowAutonomousResumeParams,
     handler: async (params, ctx) => {
-      const control = await ctx.runtime.getWorkflowControl()
+      const control = await ctx.runtime.parts.workflow.getWorkflowControl()
       return control.resumeAutonomous(params, callerTag(ctx))
     }
   }),
@@ -381,7 +381,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowAutonomousRetryParams,
     handler: async (params, ctx) => {
-      const control = await ctx.runtime.getWorkflowControl()
+      const control = await ctx.runtime.parts.workflow.getWorkflowControl()
       return control.retryAutonomous(params, callerTag(ctx))
     }
   }),
@@ -392,7 +392,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowAutonomousSaveAsTemplateParams,
     handler: async (params, { runtime }) => {
-      const control = await runtime.getWorkflowControl()
+      const control = await runtime.parts.workflow.getWorkflowControl()
       return control.saveAutonomousAsTemplate(params)
     }
   }),
@@ -403,7 +403,7 @@ export const WORKFLOW_METHODS = [
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowEventsSubscribeParams,
     handler: async (params, ctx, emit) => {
-      const control = await ctx.runtime.getWorkflowControl()
+      const control = await ctx.runtime.parts.workflow.getWorkflowControl()
       if (ctx.signal?.aborted) {
         return
       }

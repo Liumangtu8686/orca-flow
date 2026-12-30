@@ -7,6 +7,7 @@ import { CrewActivityPart } from '../orchestration/crew/crew-activity-part'
 import { WorkspaceRemovalPart } from '../workspaces/removal/workspace-removal-part'
 import { RuntimeProjectsPart } from '../repositories/runtime-projects-part'
 import { RuntimeWorkspacesPart } from '../workspaces/runtime-workspaces-part'
+import { ThreadsPart } from '../threads/threads-part'
 import { WorkspaceOverviewPart } from '../workspaces/process-listing/workspace-overview-part'
 import { HostMovesPart } from '../hosts/host-moves-part'
 import { SidebarInputsPart } from '../sidebar-inputs/sidebar-inputs-part'
@@ -51,6 +52,7 @@ export function createWorkParts(
     startupPrompts,
     launches,
     resume,
+    mobileTerminals,
     restarts
   }: GroundParts & TerminalParts & ConversationParts & TabParts & LaunchParts,
   later: LateParts
@@ -103,6 +105,7 @@ export function createWorkParts(
     mail,
     tabs,
     queries,
+    launches,
     recovery: later.recovery,
     usageLimits: later.usageLimits,
     ingestion: later.ingestion
@@ -120,12 +123,14 @@ export function createWorkParts(
     input,
     tabs,
     chats,
+    mobileTerminals,
     workers,
     registry: later.registry,
     exits: later.exits
   })
   const usageLimits = new AgentUsageLimitsPart({
     window,
+    events,
     host,
     orchestration,
     records,
@@ -198,9 +203,22 @@ export function createWorkParts(
     tabs,
     restoredPanes,
     resume,
+    stops,
     commands,
     workspaceRemoval,
     projects
+  })
+  const threads = new ThreadsPart({
+    host,
+    records,
+    catalog,
+    events,
+    agents,
+    bots,
+    mail,
+    queries,
+    tabClose,
+    ptyHost
   })
   const overview = new WorkspaceOverviewPart({
     input,
@@ -213,10 +231,13 @@ export function createWorkParts(
     agents,
     bots,
     mail,
+    tabs,
+    threads,
     registry: later.registry
   })
   const hostMoves = new HostMovesPart({
     host,
+    mainSurfaces,
     records,
     catalog,
     events,
@@ -263,6 +284,7 @@ export function createWorkParts(
     workspaceRemoval,
     projects,
     workspaces,
+    threads,
     overview,
     hostMoves,
     sidebar,
