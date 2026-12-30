@@ -127,6 +127,9 @@ docs/**
 .playwright-cli
 .validate-ui-screenshots/
 validation-screenshots/
+.cdp-smoke-screenshots/
+__pycache__/
+*.pyc
 .stably-browser
 
 # Local scratch notes and PR evidence screenshots (not part of the product).
