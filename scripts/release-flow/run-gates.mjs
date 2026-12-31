@@ -1,7 +1,6 @@
 // orca-flow-sync-ops:run-gates
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import path from 'node:path'
 
 process.chdir(path.resolve(import.meta.dirname, '..', '..'))
@@ -138,15 +137,40 @@ for (const gate of gates) {
   }
 }
 
+function gitOptional(args) {
+  const result = spawnSync('git', args, {
+    shell: false,
+    encoding: 'utf8',
+    maxBuffer: SUBPROCESS_MAX_BUFFER
+  })
+  if (result.error || result.status !== 0) {
+    return ''
+  }
+  return result.stdout.trim()
+}
+
+function resolveStateDir() {
+  return (
+    gitOptional(['rev-parse', '--git-path', 'orca-flow-sync']) ||
+    path.join('.git', 'orca-flow-sync')
+  )
+}
+
+const upstream = gitOptional(['rev-parse', '-q', '--verify', 'refs/remotes/upstream/main'])
+const diffBase =
+  upstream ||
+  gitOptional(['rev-parse', '-q', '--verify', 'refs/remotes/origin/orchestrator/main']) ||
+  'HEAD'
+
 const changed = new Set([
-  ...gitLines(['diff', '--name-only', 'upstream/main', '--', 'scripts/release-flow']),
+  ...gitLines(['diff', '--name-only', diffBase, '--', 'scripts/release-flow']),
   ...gitLines(['ls-files', '--others', '--exclude-standard', '--', 'scripts/release-flow'])
 ])
 lint([...changed].filter((file) => sourceExts.has(path.extname(file))))
 
-const upstream = gitLines(['rev-parse', 'upstream/main'])[0]
-const payload = { status: 'pass', upstream }
-const cacheDir = path.join(homedir(), '.cache', 'orca-flow-sync')
-mkdirSync(cacheDir, { recursive: true })
-writeFileSync(path.join(cacheDir, 'gates.json'), `${JSON.stringify(payload)}\n`)
+const head = gitLines(['rev-parse', 'HEAD'])[0]
+const payload = { status: 'pass', upstream, head }
+const stateDir = resolveStateDir()
+mkdirSync(stateDir, { recursive: true })
+writeFileSync(path.join(stateDir, 'gates.json'), `${JSON.stringify(payload)}\n`)
 process.stdout.write(`${JSON.stringify(payload)}\n`)

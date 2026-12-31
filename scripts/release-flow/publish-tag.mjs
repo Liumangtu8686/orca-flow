@@ -1,7 +1,6 @@
 // orca-flow-sync-ops:publish-tag
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import path from 'node:path'
 
 process.chdir(path.resolve(import.meta.dirname, '..', '..'))
@@ -48,12 +47,30 @@ function emit(payload) {
   process.stdout.write(`${JSON.stringify(payload)}\n`)
 }
 
+function resolveStateDir() {
+  const result = git(['rev-parse', '--git-path', 'orca-flow-sync'])
+  if (!result.error && result.status === 0 && result.stdout.trim()) {
+    return result.stdout.trim()
+  }
+  return path.join('.git', 'orca-flow-sync')
+}
+
+function optionalRef(ref) {
+  const result = git(['rev-parse', '-q', '--verify', ref])
+  if (result.error || result.status !== 0) {
+    return ''
+  }
+  return result.stdout.trim()
+}
+
+const stateDir = resolveStateDir()
+
 function readJson(name) {
-  const file = path.join(homedir(), '.cache', 'orca-flow-sync', name)
+  const file = path.join(stateDir, name)
   try {
     return JSON.parse(readFileSync(file, 'utf8'))
   } catch {
-    process.stderr.write(`${name} is missing or invalid\n`)
+    process.stderr.write(`${file} is missing or invalid\n`)
     process.exit(2)
   }
 }
@@ -220,12 +237,20 @@ function resolveDayTag(baseTag, head) {
 
 const gates = readJson('gates.json')
 const preview = readJson('preview.json')
-const upstream = gitOk(['rev-parse', 'upstream/main'])
-if (gates.status !== 'pass' || preview.status !== 'launched' || gates.upstream !== upstream) {
-  process.stderr.write('gates or preview do not match upstream/main\n')
+const upstream = optionalRef('refs/remotes/upstream/main')
+const currentHead = gitOk(['rev-parse', 'HEAD'])
+const gatesMatch = upstream ? gates.upstream === upstream : gates.head === currentHead
+if (gates.status !== 'pass' || preview.status !== 'launched' || !gatesMatch) {
+  process.stderr.write(
+    upstream
+      ? `gates or preview do not match upstream/main (${upstream}) in ${stateDir}\n`
+      : `gates or preview do not match HEAD (${currentHead}) in ${stateDir}\n`
+  )
   process.exit(2)
 }
-log(`gates and preview ok for upstream ${upstream}`)
+log(
+  `gates and preview ok in ${stateDir}${upstream ? ` for upstream ${upstream}` : ` for HEAD ${currentHead}`}`
+)
 
 const origin = gitOk(['remote', 'get-url', 'origin'])
 if (rejectsStablyOrcaPushUrl(origin)) {
@@ -246,11 +271,11 @@ if (hasMergeHead()) {
   if (committed.error || committed.status !== 0) {
     fail(committed.status || 1, committed)
   }
-} else if (!(upstreamIsAncestor() && !worktreeDirty())) {
+} else if (worktreeDirty() || (upstream && !upstreamIsAncestor())) {
   process.stderr.write('upstream/main is not merged or the worktree is dirty\n')
   process.exit(2)
 } else {
-  log('merge commit already present, skipping git commit')
+  log('working tree clean, skipping git commit')
   message = `${gitOk(['log', '-1', '--format=%B'])}\n`
 }
 

@@ -1,12 +1,28 @@
 // orca-flow-sync-ops:launch-preview
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import path from 'node:path'
 
-const userData = path.join(homedir(), '.cache', 'orca-flow-preview')
-const cacheDir = path.join(homedir(), '.cache', 'orca-flow-sync')
 const root = path.resolve(import.meta.dirname, '..', '..')
+process.chdir(root)
+
+function resolveStateDir() {
+  const result = spawnSync('git', ['rev-parse', '--git-path', 'orca-flow-sync'], {
+    cwd: root,
+    shell: false,
+    encoding: 'utf8',
+    maxBuffer: 1024 * 1024
+  })
+  if (!result.error && result.status === 0 && result.stdout.trim()) {
+    return result.stdout.trim()
+  }
+  return path.join('.git', 'orca-flow-sync')
+}
+
+const stateDirRel = resolveStateDir()
+const cacheDir = path.resolve(root, stateDirRel)
+const userDataRel = path.join(stateDirRel, 'preview-profile')
+const userData = path.resolve(root, userDataRel)
 const MAX_BUFFER = 64 * 1024 * 1024
 
 function noBinary() {
@@ -241,6 +257,11 @@ if (process.platform === 'win32') {
   pid = child.pid
 }
 
-const payload = { status: 'launched', pid, userData, binary }
+const payload = {
+  status: 'launched',
+  pid,
+  userData: userDataRel,
+  binary: path.relative(root, binary)
+}
 writeFileSync(previewJson, `${JSON.stringify(payload)}\n`)
 process.stdout.write(`${JSON.stringify(payload)}\n`)
