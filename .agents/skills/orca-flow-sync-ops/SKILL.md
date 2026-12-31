@@ -23,17 +23,21 @@ description: 上游同步发布工作流的第 1 节点。幂等检测 upstream�
 
 ## 已核对事实
 
-来源：`package.json`、`.github/workflows/dev-channel-win-build.yml`、`config/electron-builder.config.cjs`、`config/scripts/desktop-distribution/windows/windows-pe-short-version.cjs`、`src/main/startup/windows-startup/windows-app-data-path.ts`。
+来源：`package.json`、`.github/workflows/dev-channel-win-build.yml`、`.github/workflows/adhoc-mac-build.yml`、`.github/workflows/hourly-mac-build.yml`、`.github/workflows/release-mac-build.yml`、`config/electron-builder.config.cjs`、`config/scripts/desktop-distribution/macos/build-mac-local.mjs`、`config/scripts/desktop-distribution/macos/adhoc-mac-manifests.mjs`、`config/scripts/desktop-distribution/windows/windows-pe-short-version.cjs`、`src/main/startup/windows-startup/windows-app-data-path.ts`。
 
 - Node：`engines.node` 为 `24`。Actions 用 `actions/setup-node@v6`，`node-version-file: package.json`。
-- pnpm：`packageManager` 为 `pnpm@12.18.0`。Actions 用 `pnpm/setup@v2`（`install: false`），然后 `pnpm install --frozen-lockfile`。
+- pnpm：`packageManager` 为 `pnpm@12.18.0`。Actions 用 `pnpm/setup@v2`（`install: false`）。Windows 安装是 `pnpm install --frozen-lockfile`。macOS 安装是 `pnpm install --frozen-lockfile --cpu=current,<arch>`。
 - 云端 Windows 无签名打包（与 dev channel 的 stage 步骤同形，不要用 `pnpm run build:win`，那条会先跑完整 `typecheck`）：
   1. `pnpm run build:release`
   2. `pnpm run ensure:electron-runtime`
   3. `pnpm exec electron-builder --config config/electron-builder.config.cjs --win --publish never`
-- 本机跨平台别名：Windows `pnpm run build:win`；macOS 无签名 `pnpm run build:mac`（禁止 `build:mac:release` 与 `ORCA_MAC_RELEASE=1`）；Linux `pnpm run build:linux`。release-flow 只跑上面的 Windows 三步。
-- 无签名环境变量：`ORCA_WINDOWS_SIGNING_PROVIDER=unsigned`（未设置时同样是 `unsigned`；`signpath` 与 `azure` 不是），以及 `CSC_IDENTITY_AUTO_DISCOVERY=false`。不要设置 `CSC_LINK`、`WIN_CSC_LINK`、`CSC_KEY_PASSWORD`、`WIN_CSC_KEY_PASSWORD`、`ORCA_WIN_UNINSTALLER_EXPORT_PATH`、`ORCA_WIN_UNINSTALLER_SIGNED_PATH`、`ORCA_MAC_RELEASE`、`ORCA_WIN_HOURLY`、`ORCA_WIN_ADHOC`。
-- 产物：`dist/orca-windows-setup.exe`、`dist/orca-windows-setup.exe.blockmap`、`dist/latest.yml`。
+- 云端 macOS 无签名打包。官方签名工作流把 arm64 放在 `macos-15`、x64 放在 `macos-15-intel`，打包行是 `electron-builder --mac dmg zip --<arch> --publish never`，并用 `ORCA_MAC_ADHOC=1`、`ORCA_MAC_HOURLY=1` 或 `ORCA_MAC_RELEASE=1` 打开 `hardenedRuntime`、`notarize` 与 `forceCodeSigning`。无签名不要跑 `pnpm run build:mac`（先 typecheck，并写入 `ORCA_LOCAL_BUILD_VERSION`）或 `build:mac:release`。每个架构三步：
+  1. `pnpm run build:release`
+  2. `node config/scripts/orcad-distribution/prebuilds/pinned-node-downloads.mjs darwin-<arch>`，然后 `pnpm run ensure:electron-runtime`
+  3. `pnpm exec electron-builder --config config/electron-builder.config.cjs --mac dmg zip --<arch> --publish never`
+- 本机别名：Windows `pnpm run build:win`；macOS 本机 ad-hoc `pnpm run build:mac`；Linux `pnpm run build:linux`。云端 release-flow 只跑上面的 Windows 三步和 macOS 三步。
+- 无签名环境变量：Windows 为 `ORCA_WINDOWS_SIGNING_PROVIDER=unsigned`（未设置时同样是 `unsigned`；`signpath` 与 `azure` 不是）和 `CSC_IDENTITY_AUTO_DISCOVERY=false`。macOS 为 `CSC_IDENTITY_AUTO_DISCOVERY=false` 与 `CSC_NAME=-`（ad-hoc；helper 签名先读 `CSC_NAME`）。公证没有单独的关闭变量：`notarize`、`hardenedRuntime`、`forceCodeSigning` 仅当 `ORCA_MAC_RELEASE`、`ORCA_MAC_HOURLY` 或 `ORCA_MAC_ADHOC` 为 `1` 时打开。不要设置 `CSC_LINK`、`WIN_CSC_LINK`、`CSC_KEY_PASSWORD`、`WIN_CSC_KEY_PASSWORD`、`APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD`、`APPLE_TEAM_ID`、`ORCA_WIN_UNINSTALLER_EXPORT_PATH`、`ORCA_WIN_UNINSTALLER_SIGNED_PATH`、`ORCA_MAC_RELEASE`、`ORCA_MAC_HOURLY`、`ORCA_MAC_ADHOC`、`ORCA_WIN_HOURLY`、`ORCA_WIN_ADHOC`。
+- 产物：Windows 为 `dist/orca-windows-setup.exe`、`dist/orca-windows-setup.exe.blockmap`、`dist/latest.yml`。macOS dmg 为 `dist/orca-macos-<arch>.dmg`。macOS zip 为 `dist/Orca-<version>-mac.zip`（x64）和 `dist/Orca-<version>-arm64-mac.zip`（arm64）。
 - 预览隔离：单实例锁按 userData 区分。Windows 在已有 `--user-data-dir` 时不会改写 userData。开发态还要 `ORCA_DEV_USER_DATA_PATH`。`ORCA_BACKGROUND_LAUNCH=1`。不要用 `ORCA_BYPASS_SINGLE_INSTANCE_LOCK`。
 
 ## 检测
@@ -47,7 +51,7 @@ description: 上游同步发布工作流的第 1 节点。幂等检测 upstream�
    - `scripts/release-flow/run-gates.mjs`：`// orca-flow-sync-ops:run-gates`，`pnpm tc:node`，`pnpm tc:web`，`--maxWorkers=2`，`--deny-warnings`
    - `scripts/release-flow/launch-preview.mjs`：`// orca-flow-sync-ops:launch-preview`，`ORCA_BACKGROUND_LAUNCH`，`--user-data-dir`，`ORCA_DEV_USER_DATA_PATH`
    - `scripts/release-flow/publish-tag.mjs`：`// orca-flow-sync-ops:publish-tag`，`orchestrator/main`，`flow-`，以及拒绝 `stablyai/orca` 作为 push URL 的判断
-4. **`release-flow.yml`。** 含 `flow-*`、`contents: write`、`build:release`、`ensure:electron-runtime`、`electron-builder`、`--win`、`--publish never`、`ORCA_WINDOWS_SIGNING_PROVIDER`、`unsigned`、`CSC_IDENTITY_AUTO_DISCOVERY`、`orca-windows-setup.exe`。
+4. **`release-flow.yml`。** 含 `flow-*`、`build-windows`、`build-macos`、`publish-release`、`needs:`、`contents: write`、`macos-15`、`macos-15-intel`、`build:release`、`ensure:electron-runtime`、`pinned-node-downloads.mjs`、`electron-builder`、`--win`、`--mac`、`dmg`、`zip`、`--publish never`、`ORCA_WINDOWS_SIGNING_PROVIDER`、`unsigned`、`CSC_IDENTITY_AUTO_DISCOVERY`、`CSC_NAME`、`orca-windows-setup.exe`、`orca-macos-`、`xattr -cr`。
 5. **`sync-upstream.yml`。** 环境变量 `ORCA_FLOW_SKIP_MAIN_MIRROR=1` 时跳过本项，缺文件不算失败。否则文件须含 `upstream/main`、`--ff-only`、`git push origin main`，且不含 `orchestrator/main`。
 
 1–2 的 git 配置修复不算「部署了仓库文件」。3–5 全部通过时，只输出 `基建已就绪，跳过部署`，然后放行阶段 2。任一必需项缺失或记号不全时，只重写不合格文件，再进入交接。不要改已经通过的文件。
@@ -91,7 +95,11 @@ merge(orchestrator): sync upstream/main <shortsha>
 
 ## release-flow.yml
 
-监听 `flow-*`。`permissions: contents: write`。`concurrency.group` 为 `release-flow-${{ github.ref }}`，不要取消正在进行的打包。`runs-on: windows-latest`。步骤使用 `actions/checkout@v6`（`ref: ${{ github.ref }}`）、`pnpm/setup@v2`（`install: false`）、`actions/setup-node@v6`（`node-version-file: package.json`，`package-manager-cache: false`）、`pnpm install --frozen-lockfile`、`pnpm run build:release`。打包步用 pwsh，环境变量只取「已核对事实」里的无签名两项，命令是 `ensure:electron-runtime` 成功后再执行 `electron-builder --win --publish never`。发布步设置 `GH_TOKEN: ${{ github.token }}`，`gh release create` 附带三个产物；说明优先用 `git tag -l --format=%(contents) "$GITHUB_REF_NAME"`，为空则用 `git show -s --format=%B HEAD`。不要发布到 `stablyai/orca` 或 `orca-hourly` / `orca-adhoc`。
+监听 `flow-*`。`concurrency.group` 为 `release-flow-${{ github.ref }}`，不要取消正在进行的打包。三个 job 并行打包，再汇总到同一个 Release。checkout / pnpm / node 的 Action 版本、构建命令、runner、安装参数和无签名变量都用「已核对事实」，`ref: ${{ github.ref }}`。保持这三个 job，不要打开官方签名开关。
+
+- `build-windows`：`runs-on: windows-latest`。Windows 安装命令和三步打包。打包步用 pwsh。`actions/upload-artifact@v7` 的名字为 `release-windows`，路径是事实中的三个 Windows 产物。本 job 不创建 Release。
+- `build-macos`：矩阵两行，`fail-fast: false`。`arm64` 的 runner 是 `macos-15`，`x64` 的 runner 是 `macos-15-intel`。用事实中的 macOS 安装命令和三步，`<arch>` 换成 `${{ matrix.arch }}`。环境只放 macOS 无签名变量。`actions/upload-artifact@v7` 的名字为 `release-macos-${{ matrix.arch }}`，路径是该架构的 `dist/orca-macos-${{ matrix.arch }}.dmg` 和 `dist/Orca-*-mac.zip`。本 job 不创建 Release。
+- `publish-release`：`needs: [build-windows, build-macos]`，`runs-on: ubuntu-24.04`，`permissions: contents: write`。`actions/download-artifact@v8` 下载到 `artifacts/`。`GH_TOKEN: ${{ github.token }}`。说明先取 `git tag -l --format=%(contents) "$GITHUB_REF_NAME"`，为空则用 `git show -s --format=%B HEAD`（上游提交摘要），然后固定追加一行 `macOS 首次打开前在终端执行：xattr -cr /Applications/Orca.app`。`gh release create` 一次上传 Windows 与 macOS 产物。不要发布到 `stablyai/orca` 或 `orca-hourly` / `orca-adhoc`。
 
 ## sync-upstream.yml
 
