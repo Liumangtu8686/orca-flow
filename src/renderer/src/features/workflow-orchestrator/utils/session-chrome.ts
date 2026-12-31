@@ -114,9 +114,7 @@ export function isLiveSessionRun(item: WorkflowRunListItem): boolean {
     phase === 'RUNNING' ||
     phase === 'WAITING_INPUT' ||
     phase === 'WAITING_GATE' ||
-    phase === 'STALLED' ||
-    phase === 'BLOCKED' ||
-    phase === 'FAILED'
+    phase === 'STALLED'
   )
 }
 

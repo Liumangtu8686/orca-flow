@@ -22,5 +22,13 @@ describe('cli kill delay', () => {
         armTurnTimeout: true
       })
     ).toBe(300_000)
+    expect(
+      resolveCliKillDelayMs({
+        nowMs,
+        turnTimeoutMs,
+        hardDeadlineMs: null,
+        armTurnTimeout: false
+      })
+    ).toBeNull()
   })
 })

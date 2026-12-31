@@ -54,11 +54,29 @@ export function resolveFriendlyErrorCode<T extends string>(
   return fallbackCode
 }
 
+const STALL_ERROR_KEYWORD_RE = /error TS\d+|Error:|ELIFECYCLE|ERR_|ENOBUFS/i
+
+/** Extract a concise, user-readable error line skipping command echo (`> ...`) and blank lines. */
+export function summarizeStallError(raw: string | null | undefined): string {
+  if (!raw) {
+    return ''
+  }
+  const lines = raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith('>'))
+  if (lines.length === 0) {
+    return ''
+  }
+  return lines.find((line) => STALL_ERROR_KEYWORD_RE.test(line)) ?? lines.at(-1) ?? ''
+}
+
 export function formatExecutionFailureError(
   exit: {
     exitCode: number | null
     timedOut: boolean
     silentTimedOut?: boolean
+    cancelled?: boolean
     rawStderrTail: string
     rawStdoutTail: string
   },
@@ -67,14 +85,21 @@ export function formatExecutionFailureError(
   code: 'PROCESS_TEARDOWN_TIMEOUT' | 'CLI_UNAVAILABLE' | 'READONLY_UNSUPPORTED' | 'INTERNAL_ERROR'
   message: string
 } {
-  const detail = exit.rawStderrTail.trim().slice(-600) || exit.rawStdoutTail.trim().slice(-600)
+  const stderrTail = exit.rawStderrTail.trim().slice(-600)
+  const stdoutTail = exit.rawStdoutTail.trim().slice(-600)
+  const detail =
+    stderrTail && stdoutTail && stderrTail !== stdoutTail
+      ? `${stdoutTail}\n${stderrTail}`.slice(-800)
+      : stderrTail || stdoutTail
   const rawMessage = exit.silentTimedOut
-    ? '任务长时间无任何输出（疑似假死），已自动中止'
+    ? `任务长时间无任何输出（疑似假死），已自动中止${detail ? `:\n${detail}` : ''}`
     : exit.timedOut
-      ? '节点执行超时，已自动中止'
-      : cliId === 'shell'
-        ? `命令退出码 ${exit.exitCode}${detail ? `:\n${detail}` : ''}`
-        : `CLI exited with code ${exit.exitCode}: ${exit.rawStderrTail.slice(-300)}`
+      ? `${cliId === 'shell' ? '本地脚本' : '节点'}执行超时，已自动中止${detail ? `:\n${detail}` : ''}`
+      : exit.cancelled
+        ? `${cliId === 'shell' ? '本地脚本' : '节点'}已被手动终止${detail ? `:\n${detail}` : ''}`
+        : cliId === 'shell'
+          ? `本地脚本退出码 ${exit.exitCode ?? '未知'}${detail ? `:\n${detail}` : ''}`
+          : `CLI exited with code ${exit.exitCode}: ${exit.rawStderrTail.slice(-300)}`
   const friendly =
     cliId === 'shell'
       ? { message: rawMessage, isCliMissing: false, isReadonlyUnsupported: false }

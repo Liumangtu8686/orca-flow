@@ -113,7 +113,7 @@ export type WorkflowNodeSpec = {
   mcpPolicy?: NodeMcpPolicy
   pinnedSkills?: string[]
   turnTimeoutMs: number
-  hardTimeoutMs: number
+  hardTimeoutMs: number | null
   retryPolicy: RetryPolicySpec
   expectedArtifacts: ExpectedArtifactSpec[]
   contextBudgetBytes: number

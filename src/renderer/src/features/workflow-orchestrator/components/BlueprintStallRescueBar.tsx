@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react'
-import { AlertTriangle, CornerUpLeft, Edit3, FastForward, Play } from 'lucide-react'
+import { AlertTriangle, CornerUpLeft, Edit3, FastForward, FileText, Play } from 'lucide-react'
 import type { SessionPhase, SessionTurnRef } from '../../../../../shared/workflow/session-model'
+import { summarizeStallError } from '../../../../../shared/workflow/workflow-error-copy'
 import type {
   BlueprintNode,
   NodeRuntimeRecord,
@@ -31,6 +32,7 @@ type BlueprintStallRescueBarProps = {
   busy?: boolean
   variant?: 'canvas' | 'drawer'
   onRecover: (payload: StallRescuePayload) => Promise<boolean> | void
+  onInspectError?: () => void
 }
 
 function defaultInstructionOf(node: BlueprintNode, runtime?: NodeRuntimeRecord): string {
@@ -52,7 +54,8 @@ export function BlueprintStallRescueBar({
   runtime,
   busy = false,
   variant = 'drawer',
-  onRecover
+  onRecover,
+  onInspectError
 }: BlueprintStallRescueBarProps): React.JSX.Element {
   const [mode, setMode] = useState<'none' | 'tweak' | 'rollback'>('none')
   const [instruction, setInstruction] = useState(() => defaultInstructionOf(node, runtime))
@@ -74,6 +77,11 @@ export function BlueprintStallRescueBar({
   const [clearSession, setClearSession] = useState(false)
 
   const selectedUpstream = upstreamNodes.find((u) => u.nodeId === targetNodeId) ?? null
+  const hasRejectTarget = Boolean(
+    node.rejectPolicy?.targetNodeId &&
+    upstreamNodes.some((u) => u.nodeId === node.rejectPolicy?.targetNodeId)
+  )
+  const errorSnippet = summarizeStallError(runtime?.lastError?.message)
   const testIdPrefix = variant === 'canvas' ? 'canvas-rescue' : 'drawer-rescue'
 
   return (
@@ -90,7 +98,7 @@ export function BlueprintStallRescueBar({
           <AlertTriangle size={13} className="shrink-0" aria-hidden />
           <span className="truncate font-medium">
             「{node.title}」已停滞待处理
-            {runtime?.lastError?.message ? ` · ${runtime.lastError.message}` : ''}
+            {errorSnippet ? ` · ${errorSnippet}` : ''}
           </span>
         </div>
       </div>
@@ -107,7 +115,7 @@ export function BlueprintStallRescueBar({
           <span>原地重跑本节点</span>
         </button>
 
-        {node.nodeKind !== 'human_gate' ? (
+        {node.nodeKind === 'ai' ? (
           <button
             type="button"
             data-testid={`${testIdPrefix}-tweak-btn`}
@@ -134,7 +142,7 @@ export function BlueprintStallRescueBar({
           <span>跳过本步继续</span>
         </button>
 
-        {upstreamNodes.length > 0 ? (
+        {hasRejectTarget ? (
           <button
             type="button"
             data-testid={`${testIdPrefix}-rollback-btn`}
@@ -144,6 +152,18 @@ export function BlueprintStallRescueBar({
           >
             <CornerUpLeft size={11} aria-hidden />
             <span>退回上游指定节点</span>
+          </button>
+        ) : null}
+
+        {onInspectError ? (
+          <button
+            type="button"
+            data-testid={`${testIdPrefix}-inspect-error-btn`}
+            onClick={onInspectError}
+            className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.12] bg-[#141416] px-2.5 text-[11px] text-[#D4D4D8] transition-colors hover:bg-[#1E1E22]"
+          >
+            <FileText size={11} aria-hidden />
+            <span>查看报错</span>
           </button>
         ) : null}
       </div>
@@ -258,6 +278,7 @@ export function BlueprintRunCommandFooter({
   submittingRun,
   recoverBusy,
   onRecoverNode,
+  onInspectError,
   onStop,
   onApprove,
   onReturnLatest,
@@ -276,6 +297,7 @@ export function BlueprintRunCommandFooter({
   submittingRun: boolean
   recoverBusy: boolean
   onRecoverNode: (nodeId: string, payload: StallRescuePayload) => Promise<boolean>
+  onInspectError?: (nodeId: string) => void
   onStop: () => void
   onApprove: (nodeId: string) => void
   onReturnLatest: (latestId: string) => void
@@ -297,6 +319,9 @@ export function BlueprintRunCommandFooter({
             busy={recoverBusy}
             variant="canvas"
             onRecover={(payload) => onRecoverNode(stalledEntry.node.nodeId, payload)}
+            onInspectError={
+              onInspectError ? () => onInspectError(stalledEntry.node.nodeId) : undefined
+            }
           />
         </div>
       ) : null}

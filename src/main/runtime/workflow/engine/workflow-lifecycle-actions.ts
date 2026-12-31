@@ -6,6 +6,7 @@ import type {
   WorkflowMutationResult,
   WorkflowRunRecord
 } from '../../../../shared/workflow/workflow-types'
+import { saveBlueprintState } from '../blueprint/blueprint-scheduler'
 import type { WorkflowEngine } from './workflow-engine'
 import { checkMutationHeaderGuards, failMutation } from './workflow-interventions'
 import { getRunBoardPaths } from './workflow-run-board'
@@ -24,6 +25,24 @@ export async function executeCancelRun(
     const now = new Date().toISOString()
     engine.db.transaction(() => {
       engine.db.updateRunState(params.runId, 'Cancelled', now)
+      const latestRun = engine.db.getRun(params.runId)
+      if (latestRun?.blueprintState) {
+        saveBlueprintState(
+          engine,
+          params.runId,
+          {
+            ...latestRun.blueprintState,
+            transitioning: false,
+            pendingReject: null,
+            pendingInput: null,
+            circuitBreaker: null,
+            sessionHold: null,
+            activeRejectEdge: null
+          },
+          now,
+          emitted
+        )
+      }
       emitted.push(
         engine.db.appendEvent(
           params.runId,

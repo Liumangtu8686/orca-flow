@@ -15,6 +15,7 @@ import type { CliAdapterRunRequest, CliExecutionExitResult } from '../../adapter
 import { WorkflowDb } from '../../db/workflow-db'
 import { NodeSandboxManager } from '../../sandbox/node-sandbox-manager'
 import { WorkflowControlService } from '../workflow-control-service'
+import { createShellAdapter } from '../../adapters/cli-shell-adapter'
 import { WorkflowEngine } from '../workflow-engine'
 
 const execFileAsync = promisify(execFile)
@@ -726,5 +727,87 @@ describe('P0 engine: stall-in-place, 4 rescue actions, partial rollback, crash r
     // Gate shell & human gate point to nearest upstream AI worker (Stage 2 resolveNode), NOT Stage 1!
     expect(gateShell.rejectPolicy?.targetNodeId).toBe(resolveNode.nodeId)
     expect(humanGate.rejectPolicy?.targetNodeId).toBe(resolveNode.nodeId)
+  })
+
+  it('gives shell nodes no default hard timeout, injects non-interactive env, and retains log tails on failure', async () => {
+    const shellCmd = createShellAdapter().buildCommand({
+      executionId: 'exec_env_test',
+      mode: 'dag_workflow',
+      cliId: 'shell',
+      customCommandRef: null,
+      model: null,
+      effort: 'medium',
+      workspacePolicy: 'none',
+      cwd: process.cwd(),
+      promptText: 'echo ok',
+      turnTimeoutMs: 300_000,
+      hardDeadlineMs: null,
+      onLogChunk: () => {}
+    })
+    expect(shellCmd.env).toMatchObject({
+      CI: '1',
+      GIT_TERMINAL_PROMPT: '0',
+      GCM_INTERACTIVE: 'never',
+      GIT_EDITOR: 'true'
+    })
+
+    const { control, requests } = await createHarness(async (req) => {
+      if (req.cliId === 'shell') {
+        return exitResult({
+          exitCode: 1,
+          assistantSummary: '',
+          rawStdoutTail: '> pnpm tc:web',
+          rawStderrTail: 'src/index.ts(1,1): error TS2322: Type mismatch'
+        })
+      }
+      return exitResult({ assistantSummary: 'ai done' })
+    })
+
+    const def: WorkflowBlueprintDefinition = {
+      groupId: 'group_development',
+      name: 'Shell 超时与日志尾测试',
+      description: '',
+      sortOrder: 0,
+      inputs: [{ key: 'goal', label: '目标', kind: 'textarea', required: true }],
+      stages: [
+        { stageId: 'st1', title: 'AI阶段', nodes: [aiNode('ai_1', 'AI节点')] },
+        {
+          stageId: 'st2',
+          title: '脚本阶段',
+          nodes: [
+            {
+              nodeId: 'sh_1',
+              title: '本地门禁',
+              nodeKind: 'shell',
+              command: 'pnpm tc:web',
+              workspacePolicy: 'none',
+              rejectPolicy: null
+            }
+          ]
+        }
+      ]
+    }
+    const { blueprint } = unwrap(control.blueprints.createBlueprint(def))
+    const { snapshot } = unwrap(
+      await control.blueprints.runBlueprint({
+        blueprintId: blueprint.blueprintId,
+        inputs: { goal: 'test' },
+        idempotencyKey: 'start_shell_timeout_1'
+      })
+    )
+    const stalled = await waitFor(
+      () => control.readSnapshot(snapshot.run.runId),
+      (s) => s.run.state === 'Paused' && s.blueprintState?.sessionHold === 'stalled'
+    )
+
+    const aiReq = requests.find((c) => c.cliId !== 'shell')
+    const shReq = requests.find((c) => c.cliId === 'shell')
+    expect(typeof aiReq?.hardDeadlineMs).toBe('number')
+    expect(shReq?.hardDeadlineMs).toBeNull()
+
+    const shNode = stalled.nodes.find((n) => n.nodeId === 'sh_1')
+    expect(shNode?.lastError?.message).toContain('本地脚本退出码 1')
+    expect(shNode?.lastError?.message).toContain('error TS2322: Type mismatch')
+    expect(shNode?.lastError?.message).not.toContain('Execution failed: 1')
   })
 })

@@ -13,6 +13,11 @@ function buildGuardedShellEnv(extraEnv?: Record<string, string>): Record<string,
       out[k] = v
     }
   }
+  // Enforce non-interactive defaults for background shell nodes to prevent modal/TTY hangs.
+  out.CI = out.CI || '1'
+  out.GIT_TERMINAL_PROMPT = '0'
+  out.GCM_INTERACTIVE = 'never'
+  out.GIT_EDITOR = 'true'
   if (extraEnv) {
     for (const [k, v] of Object.entries(extraEnv)) {
       out[k] = v

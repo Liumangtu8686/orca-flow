@@ -159,7 +159,7 @@ function normalizeNode(
     ...(isShell ? {} : { mcpPolicy: raw.mcpPolicy ?? defaultMcpPolicy }),
     ...(isShell ? {} : { pinnedSkills: normalizePinnedSkills(raw.pinnedSkills) }),
     turnTimeoutMs: raw.turnTimeoutMs ?? 300_000,
-    hardTimeoutMs: raw.hardTimeoutMs ?? 1_800_000,
+    hardTimeoutMs: raw.hardTimeoutMs ?? (isShell ? null : 1_800_000),
     retryPolicy: normalizeRetryPolicy(raw.retryPolicy),
     expectedArtifacts: (raw.expectedArtifacts ?? []).map(normalizeArtifact),
     contextBudgetBytes: raw.contextBudgetBytes ?? 131_072
@@ -281,8 +281,15 @@ function validateNodeBasics(
   if (node.turnTimeoutMs < 10_000 || node.turnTimeoutMs > 1_800_000) {
     errors.push(`Node "${node.nodeId}" turnTimeoutMs out of bounds (10s..30m)`)
   }
-  if (node.hardTimeoutMs < node.turnTimeoutMs || node.hardTimeoutMs > 7_200_000) {
-    errors.push(`Node "${node.nodeId}" hardTimeoutMs must be >= turnTimeoutMs and <= 2h`)
+  if (node.hardTimeoutMs !== null) {
+    const minHard = node.cliId === 'shell' ? 10_000 : node.turnTimeoutMs
+    if (node.hardTimeoutMs < minHard || node.hardTimeoutMs > 7_200_000) {
+      errors.push(
+        node.cliId === 'shell'
+          ? `Node "${node.nodeId}" hardTimeoutMs out of bounds (10s..2h)`
+          : `Node "${node.nodeId}" hardTimeoutMs must be >= turnTimeoutMs and <= 2h`
+      )
+    }
   }
   if (node.contextBudgetBytes < 8192 || node.contextBudgetBytes > 524_288) {
     errors.push(`Node "${node.nodeId}" contextBudgetBytes out of bounds (8KB..512KB)`)

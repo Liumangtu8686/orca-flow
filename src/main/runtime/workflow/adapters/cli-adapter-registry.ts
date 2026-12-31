@@ -401,10 +401,13 @@ function launchContainedProcess(
     hardDeadlineMs: req.hardDeadlineMs,
     armTurnTimeout: req.armTurnTimeout !== false
   })
-  const timer = setTimeout(() => {
-    timedOut = true
-    void terminate()
-  }, effectiveTimeoutMs)
+  const timer =
+    effectiveTimeoutMs !== null
+      ? setTimeout(() => {
+          timedOut = true
+          void terminate()
+        }, effectiveTimeoutMs)
+      : null
   resetSilentTimer()
 
   const done = new Promise<CliExecutionExitResult>((resolve) => {
@@ -413,7 +416,9 @@ function launchContainedProcess(
         return
       }
       closed = true
-      clearTimeout(timer)
+      if (timer) {
+        clearTimeout(timer)
+      }
       if (silentTimer) {
         clearTimeout(silentTimer)
         silentTimer = null
@@ -465,6 +470,13 @@ function launchContainedProcess(
         } else {
           rawAssistant = cleanStructuredStreamText(rawStdoutTail)
         }
+      } else if (spec.zeroTokenUsage && (effectiveExitCode !== 0 || timedOut || cancelled)) {
+        const outTail = rawStdoutTail.trim()
+        const errTail = rawStderrTail.trim()
+        rawAssistant =
+          outTail && errTail && outTail !== errTail
+            ? `${outTail}\n${errTail}`
+            : errTail || outTail || streamCombined
       } else {
         rawAssistant = streamCombined || rawStdoutTail.trim()
       }

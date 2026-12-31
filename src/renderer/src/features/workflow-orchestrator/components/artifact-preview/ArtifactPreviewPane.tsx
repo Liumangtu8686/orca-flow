@@ -34,7 +34,8 @@ export function ArtifactPreviewPane({
   historyReplay,
   testId,
   pulse,
-  unpersisted = false
+  unpersisted = false,
+  plainText = false
 }: {
   nodeId: string
   title: string
@@ -50,6 +51,7 @@ export function ArtifactPreviewPane({
   testId: string
   pulse: string | null
   unpersisted?: boolean
+  plainText?: boolean
 }): React.JSX.Element {
   const readDir = mediaDir || outputDir
   const shownArtifacts =
@@ -208,9 +210,18 @@ export function ArtifactPreviewPane({
               onOpenVideo={(index) => openReader('video', 0, index)}
             />
           ) : body ? (
-            <div className="orca-orch-markdown rounded-xl border border-white/[0.08] bg-[#141416] p-3 text-xs">
-              <CommentMarkdownAsync content={body} />
-            </div>
+            plainText ? (
+              <pre
+                data-testid="blueprint-plain-output"
+                className="m-0 whitespace-pre-wrap break-words rounded-xl border border-white/[0.08] bg-[#141416] p-3 font-mono text-[11.5px] leading-relaxed text-[#E4E4E7]"
+              >
+                {body}
+              </pre>
+            ) : (
+              <div className="orca-orch-markdown rounded-xl border border-white/[0.08] bg-[#141416] p-3 text-xs">
+                <CommentMarkdownAsync content={body} />
+              </div>
+            )
           ) : (
             <div className="rounded-xl border border-white/[0.06] bg-[#141416]/60 p-3 text-xs text-[#71717A]">
               {live ? '等待执行器返回' : '暂无输出内容'}
@@ -230,6 +241,7 @@ export function ArtifactPreviewPane({
           focus={reader.focus}
           imageIndex={reader.imageIndex}
           videoIndex={reader.videoIndex}
+          plainText={plainText}
           onClose={() => setReader(null)}
         />
       ) : null}

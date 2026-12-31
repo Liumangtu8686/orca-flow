@@ -147,12 +147,30 @@ export function sessionGroupKey(run: { runId: string; threadId?: string | null }
   return threadId || run.runId
 }
 
+export const DEFAULT_FIXED_BLUEPRINT_TRIGGER = '按预设流程执行'
+
+export function isBlueprintSelfContained(blueprint: {
+  stages: readonly { nodes: readonly { nodeKind: string; prompt?: string }[] }[]
+}): boolean {
+  const nodes = blueprint.stages.flatMap((stage) => stage.nodes)
+  if (nodes.length === 0) {
+    return false
+  }
+  return nodes.every(
+    (node) =>
+      node.nodeKind === 'shell' ||
+      node.nodeKind === 'human_gate' ||
+      (node.nodeKind === 'ai' && typeof node.prompt === 'string' && node.prompt.trim().length > 0)
+  )
+}
+
 export function deriveSessionPhase(item: {
   state: WorkflowRunState
   waitingGateCount?: number
   waitingUserReply?: boolean
 }): SessionPhase {
-  if (item.state === 'Cancelled') {
+  const rawState = String(item.state)
+  if (rawState === 'Cancelled' || rawState === 'Stopped' || rawState === 'Aborted') {
     return 'STOPPED'
   }
   if (item.state === 'WaitingUserReply' || item.waitingUserReply) {

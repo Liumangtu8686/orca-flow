@@ -13,7 +13,6 @@ import type { BlueprintAutoSaveStatus, BlueprintNodeDrawerTab } from '../store/o
 import type { BlueprintCanvasViewMode } from '../utils/blueprint-canvas-layout'
 import { BlueprintExecutionLive } from './BlueprintExecutionLive'
 import { BlueprintNodeConfigForm } from './BlueprintNodeConfigForm'
-import type { StallRescuePayload } from './BlueprintStallRescueBar'
 import { nodeRoleLabel } from '../../../../../shared/workflow/typed-artifacts'
 
 const EMPTY_CHUNKS: readonly string[] = []
@@ -32,8 +31,6 @@ type BlueprintNodeDrawerProps = {
   clis: CliRadarEntry[]
   autoSaveStatus: BlueprintAutoSaveStatus
   canDelete: boolean
-  recoverBusy?: boolean
-  onRecoverNode?: (payload: StallRescuePayload) => Promise<boolean> | void
   onSaveNode: (updatedNode: BlueprintNode) => Promise<boolean>
   onDeleteNode: () => void
   liveChunks?: readonly string[]
@@ -53,14 +50,20 @@ export function BlueprintNodeDrawer({
   clis,
   autoSaveStatus,
   canDelete,
-  recoverBusy = false,
-  onRecoverNode,
   onSaveNode,
   onDeleteNode,
   liveChunks = EMPTY_CHUNKS
 }: BlueprintNodeDrawerProps): React.JSX.Element {
   const isEditMode = viewMode === 'edit'
   const effectiveTab = isEditMode ? 'config' : tab
+  const isStalledNode = Boolean(
+    viewMode === 'run_live' &&
+    snapshot &&
+    runtime &&
+    (runtime.status === 'Error' ||
+      (runtime.status === 'Paused' && !snapshot.blueprintState?.pendingInput) ||
+      snapshot.blueprintState?.circuitBreaker?.nodeId === node.nodeId)
+  )
 
   return (
     <aside
@@ -139,21 +142,23 @@ export function BlueprintNodeDrawer({
       >
         {effectiveTab === 'live' ? (
           <BlueprintExecutionLive
-            blueprint={blueprint}
             node={node}
             snapshot={snapshot}
             runtime={runtime}
             detail={detail}
             liveChunks={liveChunks}
             historyReplay={viewMode === 'run_history'}
-            recoverBusy={recoverBusy}
-            onRecoverNode={onRecoverNode}
           />
         ) : (
           <>
             {!isEditMode ? (
-              <div className="mb-3 rounded-lg border border-white/[0.08] bg-[#141416] px-2.5 py-2 text-[11px] text-[#A1A1AA]">
-                此处修改将自动保存至工作模式，仅对下次新发起的运行生效。
+              <div
+                data-testid="blueprint-node-config-scope-hint"
+                className="mb-3 rounded-lg border border-white/[0.08] bg-[#141416] px-2.5 py-2 text-[11px] text-[#A1A1AA]"
+              >
+                {isStalledNode
+                  ? '此处修改将自动保存，并应用于本次停滞节点的原地重跑。'
+                  : '此处修改将自动保存至工作模式，仅对下次新发起的运行生效。'}
               </div>
             ) : null}
             <BlueprintNodeConfigForm

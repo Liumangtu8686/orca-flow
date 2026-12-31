@@ -1,4 +1,8 @@
 import { stat } from 'node:fs/promises'
+import {
+  DEFAULT_FIXED_BLUEPRINT_TRIGGER,
+  isBlueprintSelfContained
+} from '#shared/workflow/session-model'
 import type {
   BlueprintNode,
   BlueprintRuntimeState,
@@ -136,7 +140,9 @@ function instantiateNode(
       : {}),
     mcpPolicy: readonly ? 'disabled' : 'inherit',
     role: node.rejectPolicy ? 'reviewer' : 'executor',
-    approvalPolicy: 'auto'
+    approvalPolicy: 'auto',
+    hardTimeoutMs:
+      node.nodeKind === 'ai' ? (node.hardTimeoutMs ?? 1_800_000) : (node.hardTimeoutMs ?? null)
   }
 }
 
@@ -151,10 +157,23 @@ export function initialBlueprintState(
       throw new Error(`Unknown input: ${key}`)
     }
   }
+  const selfContained = isBlueprintSelfContained(blueprint)
+  const primaryNonDirKey =
+    blueprint.inputs.find((f) => f.key === 'goal')?.key ??
+    blueprint.inputs.find((f) => f.kind !== 'directory')?.key ??
+    null
   for (const input of blueprint.inputs) {
-    const value = inputs[input.key] ?? input.defaultValue ?? ''
+    let value = inputs[input.key] ?? input.defaultValue ?? ''
     if (typeof value !== 'string' || value.length > 16384) {
       throw new Error(`Invalid input: ${input.key}`)
+    }
+    if (
+      !value.trim() &&
+      selfContained &&
+      input.kind !== 'directory' &&
+      input.key === primaryNonDirKey
+    ) {
+      value = DEFAULT_FIXED_BLUEPRINT_TRIGGER
     }
     if (input.required && !value.trim()) {
       throw new Error(`Required input: ${input.key}`)

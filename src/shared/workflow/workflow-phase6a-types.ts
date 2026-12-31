@@ -26,6 +26,7 @@ type BlueprintNodeBase = {
   nodeId: string
   title: string
   rejectPolicy?: BlueprintRejectPolicy | null
+  hardTimeoutMs?: number | null
 }
 export type BlueprintNode = BlueprintNodeBase &
   (

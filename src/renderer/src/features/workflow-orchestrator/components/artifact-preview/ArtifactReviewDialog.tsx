@@ -22,6 +22,7 @@ export function ArtifactReviewDialog({
   focus,
   imageIndex,
   videoIndex,
+  plainText = false,
   onClose
 }: {
   title: string
@@ -34,6 +35,7 @@ export function ArtifactReviewDialog({
   focus: ReviewFocus
   imageIndex: number
   videoIndex: number
+  plainText?: boolean
   onClose: () => void
 }): React.JSX.Element {
   const tangible = hasVisibleAssetPreview(artifacts, diffContent)
@@ -68,9 +70,18 @@ export function ArtifactReviewDialog({
         {tangible ? <PreviewTabs panel={panel} onPanel={onPanel} /> : null}
         <div className="scrollbar-sleek min-h-0 flex-1 overflow-auto">
           {view === 'body' ? (
-            <div className="orca-orch-markdown rounded-xl border border-white/[0.08] bg-[#141416] p-3 text-xs">
-              {body ? <CommentMarkdownAsync content={body} /> : null}
-            </div>
+            plainText ? (
+              <pre
+                data-testid="blueprint-reader-plain-output"
+                className="m-0 whitespace-pre-wrap break-words rounded-xl border border-white/[0.08] bg-[#141416] p-3 font-mono text-xs leading-relaxed text-[#E4E4E7]"
+              >
+                {body}
+              </pre>
+            ) : (
+              <div className="orca-orch-markdown rounded-xl border border-white/[0.08] bg-[#141416] p-3 text-xs">
+                {body ? <CommentMarkdownAsync content={body} /> : null}
+              </div>
+            )
           ) : view === 'diff' ? (
             <WideDiffReview diffContent={diffContent} />
           ) : view === 'images' ? (

@@ -32,13 +32,7 @@ function liveEntryLabel(item: WorkflowRunListItem): string {
     return '待补充 · 进入处理'
   }
   if (phase === 'STALLED') {
-    return '已停滞 · 进入处理'
-  }
-  if (phase === 'BLOCKED') {
-    return '已拦截 · 进入处理'
-  }
-  if (phase === 'FAILED') {
-    return '已失败 · 进入处理'
+    return '有停滞实例 · 去处理'
   }
   return '有运行中实例 · 查看进度'
 }

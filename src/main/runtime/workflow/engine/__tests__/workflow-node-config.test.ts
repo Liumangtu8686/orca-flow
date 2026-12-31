@@ -237,7 +237,7 @@ describe('workflow.node.updateConfig backend guards, persistence, and execution 
         model: 'claude-sonnet-4.5',
         effort: 'high'
       })
-      expect(updated.ok).toBe(true)
+      expect(updated.ok, JSON.stringify(updated)).toBe(true)
       if (!updated.ok) {
         return
       }
@@ -313,7 +313,7 @@ describe('workflow.node.updateConfig backend guards, persistence, and execution 
         model: 'gpt-6-luna',
         effort: 'xhigh'
       })
-      expect(updated.ok).toBe(true)
+      expect(updated.ok, JSON.stringify(updated)).toBe(true)
       expect(db.getNode(runId, 'n1_err')?.nativeSessionId).toBeNull()
 
       const capturedReqs: CliAdapterRunRequest[] = []
@@ -533,6 +533,128 @@ describe('workflow.node.updateConfig backend guards, persistence, and execution 
       if (!unknownModel.ok) {
         expect(unknownModel.code).toBe('SCHEMA_VALIDATION_FAILED')
       }
+    } finally {
+      db.close()
+    }
+  })
+
+  it('allows pure-shell empty launch, applies updateNodeConfig to stalled blueprint rerun, and clears holds on cancel', async () => {
+    const { db, adapters, control } = setupHarness()
+    const shellCommandsSeen: string[] = []
+    try {
+      vi.spyOn(adapters, 'spawnExecutionAsync').mockImplementation(async (req) => {
+        shellCommandsSeen.push(req.promptText)
+        const failed = req.promptText.includes('broken-cmd')
+        return {
+          executionId: req.executionId,
+          pid: 22345,
+          containment: 'best_effort',
+          spawned: Promise.resolve(true),
+          done: Promise.resolve({
+            exitCode: failed ? 1 : 0,
+            timedOut: false,
+            cancelled: false,
+            authBlocked: false,
+            exitProof: 'verified_root_only',
+            assistantSummary: failed ? '' : 'fixed command passed',
+            rawStdoutTail: failed ? '' : 'fixed command passed',
+            rawStderrTail: failed ? 'Error: broken-cmd failed' : '',
+            nativeSessionId: null,
+            usedNativeSession: false,
+            usage: { inputTokens: 0, outputTokens: 0, durationMs: 10 }
+          }),
+          terminate: async () => 'verified_tree_taskkill'
+        }
+      })
+
+      const created = control.blueprints.createBlueprint({
+        groupId: 'group_development',
+        name: '纯脚本免输入发布流',
+        description: '',
+        sortOrder: 0,
+        inputs: [{ key: 'goal', label: '目标', kind: 'textarea', required: true }],
+        stages: [
+          {
+            stageId: 'st1',
+            title: '执行脚本',
+            nodes: [
+              {
+                nodeId: 'sh_run',
+                title: '构建脚本',
+                nodeKind: 'shell',
+                command: 'broken-cmd',
+                workspacePolicy: 'none',
+                rejectPolicy: null
+              }
+            ]
+          }
+        ]
+      })
+      expect(created.ok).toBe(true)
+      if (!created.ok) {
+        return
+      }
+
+      const launched = await control.blueprints.runBlueprint({
+        blueprintId: created.data.blueprint.blueprintId,
+        inputs: { goal: '' },
+        idempotencyKey: 'empty_goal_shell_run'
+      })
+      expect(launched.ok).toBe(true)
+      if (!launched.ok) {
+        return
+      }
+      const runId = launched.data.snapshot.run.runId
+      await waitForNodeStatus(db, runId, 'sh_run', 'Error')
+      const stalled = control.readSnapshot(runId)!
+      expect(stalled.run.state).toBe('Paused')
+      expect(shellCommandsSeen).toEqual(['broken-cmd'])
+
+      const stalledNode = stalled.nodes.find((n) => n.nodeId === 'sh_run')!
+      const updated = await control.updateNodeConfig({
+        runId,
+        nodeId: 'sh_run',
+        idempotencyKey: 'cfg_fix_shell_1',
+        expectedAttemptSeq: stalledNode.attemptSeq,
+        expectedRevision: stalledNode.revision,
+        cliId: 'shell',
+        model: null,
+        effort: null,
+        prompt: 'fixed-cmd --ok'
+      })
+      expect(updated.ok, JSON.stringify(updated)).toBe(true)
+
+      const rerun = await control.blueprints.recoverNode({
+        runId,
+        nodeId: 'sh_run',
+        action: 'rerun_node',
+        idempotencyKey: 'rerun_after_cfg_fix'
+      })
+      expect(rerun.ok).toBe(true)
+      await waitForNodeStatus(db, runId, 'sh_run', 'Done')
+      expect(control.readSnapshot(runId)?.run.state).toBe('Completed')
+      expect(shellCommandsSeen).toEqual(['broken-cmd', 'fixed-cmd --ok'])
+
+      const launched2 = await control.blueprints.runBlueprint({
+        blueprintId: created.data.blueprint.blueprintId,
+        inputs: { goal: '' },
+        idempotencyKey: 'cancel_clear_hold_run'
+      })
+      expect(launched2.ok).toBe(true)
+      if (!launched2.ok) {
+        return
+      }
+      const runId2 = launched2.data.snapshot.run.runId
+      await waitForNodeStatus(db, runId2, 'sh_run', 'Error')
+      const cancelRes = await control.cancelRun({
+        runId: runId2,
+        idempotencyKey: 'cancel_stalled_run_2'
+      })
+      expect(cancelRes.ok).toBe(true)
+      const cancelledSnap = control.readSnapshot(runId2)!
+      expect(cancelledSnap.run.state).toBe('Cancelled')
+      expect(cancelledSnap.blueprintState?.sessionHold).toBeNull()
+      expect(cancelledSnap.blueprintState?.circuitBreaker).toBeNull()
     } finally {
       db.close()
     }

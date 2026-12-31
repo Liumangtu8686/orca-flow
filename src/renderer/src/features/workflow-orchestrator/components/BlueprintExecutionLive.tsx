@@ -17,15 +17,18 @@ import { stripCliStartupNoiseChunks } from '../../../../../shared/workflow/cli-s
 import type {
   BlueprintNode,
   NodeRuntimeRecord,
-  WorkflowBlueprint,
   WorkflowNodeDetailResult,
   WorkflowRunSnapshot
 } from '../../../../../shared/workflow/workflow-types'
 import { deriveSessionPhase } from '../../../../../shared/workflow/session-model'
-import { resolveMediaDirectory, resolvePreviewPlacement } from '../utils/artifact-preview-policy'
+import {
+  augmentDiffWithChangedFiles,
+  hasVisibleAssetPreview,
+  resolveMediaDirectory,
+  resolvePreviewPlacement
+} from '../utils/artifact-preview-policy'
 import { mergeHistoryRounds } from '../utils/blueprint-history-rounds'
 import { ArtifactPreviewPane } from './artifact-preview/ArtifactPreviewPane'
-import { BlueprintStallRescueBar, type StallRescuePayload } from './BlueprintStallRescueBar'
 import { ExecutionProcessDisclosure } from './ExecutionProcessDisclosure'
 import { formatDurationMs, nodeStatusLabel } from './status-helpers'
 import { useLiveClock } from './use-live-clock'
@@ -34,27 +37,21 @@ import { useStepActivity } from './use-step-activity'
 const EMPTY_CHUNKS: readonly string[] = []
 
 type BlueprintExecutionLiveProps = {
-  blueprint?: WorkflowBlueprint | null
   node: BlueprintNode
   snapshot: WorkflowRunSnapshot | null
   runtime?: NodeRuntimeRecord
   detail?: WorkflowNodeDetailResult
   liveChunks?: readonly string[]
   historyReplay?: boolean
-  recoverBusy?: boolean
-  onRecoverNode?: (payload: StallRescuePayload) => Promise<boolean> | void
 }
 
 export function BlueprintExecutionLive({
-  blueprint,
   node,
   snapshot,
   runtime,
   detail,
   liveChunks = EMPTY_CHUNKS,
-  historyReplay = false,
-  recoverBusy = false,
-  onRecoverNode
+  historyReplay = false
 }: BlueprintExecutionLiveProps): React.JSX.Element {
   const bpState = snapshot?.blueprintState ?? null
   const attempts = preferAttemptList(
@@ -168,29 +165,47 @@ export function BlueprintExecutionLive({
     )
   }
 
-  const activeBlueprint = bpState?.blueprint ?? blueprint ?? null
-  const showStallRescue = Boolean(
-    activeBlueprint &&
-    !historyReplay &&
-    onRecoverNode &&
-    (runtime?.status === 'Error' ||
-      (runtime?.status === 'Paused' && !bpState?.pendingInput) ||
-      bpState?.circuitBreaker?.nodeId === node.nodeId)
+  const stalled = Boolean(
+    (runtime?.status === 'Paused' && !bpState?.pendingInput) ||
+    bpState?.circuitBreaker?.nodeId === node.nodeId
   )
+  const autoOpenLogs = errored || stalled
+  const isShellNode = node.nodeKind === 'shell'
+  const hasRealFileAssets = hasVisibleAssetPreview(
+    artifacts,
+    augmentDiffWithChangedFiles(diffContent, detail?.manifest?.changedFiles)
+  )
+  const processItems = (() => {
+    if (isShellNode && autoOpenLogs) {
+      const fullLog = view.fullText.trim()
+      const err = errorText?.trim() ?? ''
+      let combined = ''
+      if (err && fullLog) {
+        if (err.includes(fullLog)) {
+          combined = err
+        } else if (fullLog.includes(err)) {
+          combined = fullLog
+        } else {
+          combined = `${fullLog}\n\n${err}`
+        }
+      } else {
+        combined = err || fullLog
+      }
+      return combined ? [{ kind: 'note' as const, text: combined }] : []
+    }
+    if (view.timeline.length > 0) {
+      return view.timeline
+    }
+    if (autoOpenLogs && (view.fullText || errorText)) {
+      return [{ kind: 'note' as const, text: view.fullText || errorText || '' }]
+    }
+    return view.timeline
+  })()
+  const suppressShellErrorPreview = isShellNode && autoOpenLogs && !hasRealFileAssets
+  const effectiveBody = isShellNode && autoOpenLogs ? '' : body
 
   return (
     <div data-testid="blueprint-node-live-panel" className="flex min-h-0 flex-1 flex-col gap-3">
-      {showStallRescue && activeBlueprint && onRecoverNode ? (
-        <BlueprintStallRescueBar
-          key={`drawer_rescue_${snapshot.run.runId}_${node.nodeId}_${runtime?.revision ?? 0}`}
-          blueprint={activeBlueprint}
-          node={node}
-          runtime={runtime}
-          busy={recoverBusy}
-          variant="drawer"
-          onRecover={onRecoverNode}
-        />
-      ) : null}
       <div className="scrollbar-sleek flex max-h-[42%] shrink-0 flex-col gap-3 overflow-auto">
         {verdict ? (
           <div
@@ -231,7 +246,11 @@ export function BlueprintExecutionLive({
             {step.warning}
           </div>
         ) : null}
-        <ExecutionProcessDisclosure items={view.timeline} />
+        <ExecutionProcessDisclosure
+          items={processItems}
+          autoOpen={autoOpenLogs}
+          monospace={isShellNode}
+        />
         {historyRounds.length > 0 ? (
           <details
             data-testid="blueprint-history-rounds"
@@ -271,22 +290,25 @@ export function BlueprintExecutionLive({
           </details>
         ) : null}
       </div>
-      <ArtifactPreviewPane
-        nodeId={node.nodeId}
-        title={node.title}
-        body={body}
-        diffContent={diffContent}
-        changedFiles={detail?.manifest?.changedFiles}
-        artifacts={artifacts}
-        outputDir={outputDir}
-        mediaDir={mediaDir}
-        conflicts={outputConflicts}
-        live={liveAttempt && !historyReplay}
-        historyReplay={historyReplay}
-        testId={liveAttempt ? 'blueprint-node-live-output' : 'blueprint-node-settled-output'}
-        pulse={null}
-        unpersisted={placement.unpersisted}
-      />
+      {!suppressShellErrorPreview ? (
+        <ArtifactPreviewPane
+          nodeId={node.nodeId}
+          title={node.title}
+          body={effectiveBody}
+          diffContent={diffContent}
+          changedFiles={detail?.manifest?.changedFiles}
+          artifacts={artifacts}
+          outputDir={outputDir}
+          mediaDir={mediaDir}
+          conflicts={outputConflicts}
+          live={liveAttempt && !historyReplay}
+          historyReplay={historyReplay}
+          testId={liveAttempt ? 'blueprint-node-live-output' : 'blueprint-node-settled-output'}
+          pulse={null}
+          unpersisted={placement.unpersisted}
+          plainText={isShellNode || autoOpenLogs}
+        />
+      ) : null}
     </div>
   )
 }

@@ -1,5 +1,9 @@
 import React, { useMemo, useState } from 'react'
 import { Sparkles, X } from 'lucide-react'
+import {
+  DEFAULT_FIXED_BLUEPRINT_TRIGGER,
+  isBlueprintSelfContained
+} from '../../../../../shared/workflow/session-model'
 import type {
   BlueprintInput,
   BlueprintNode,
@@ -305,18 +309,21 @@ export function BlueprintStageEditComposer({
   const extraNonDirectoryFields = blueprint.inputs.filter(
     (f) => f.kind !== 'directory' && f.key !== primaryInputField?.key
   )
+  const allowEmptyRun = !primaryInputField?.required || isBlueprintSelfContained(blueprint)
 
   const handleDispatchRun = async (): Promise<void> => {
-    if (
-      blueprint.stages.length === 0 ||
-      submittingRun ||
-      (!taskText.trim() && primaryInputField?.required)
-    ) {
+    if (blueprint.stages.length === 0 || submittingRun || (!taskText.trim() && !allowEmptyRun)) {
       return
     }
+    const trimmedTask = taskText.trim()
+    const effectiveTask =
+      trimmedTask ||
+      (allowEmptyRun
+        ? primaryInputField?.defaultValue?.trim() || DEFAULT_FIXED_BLUEPRINT_TRIGGER
+        : '')
     const { inputs: nextInputs, repoPath } = buildBlueprintDispatchInputs({
       blueprint,
-      taskText: withInitialAttachmentRefs(taskText.trim(), attachments),
+      taskText: withInitialAttachmentRefs(effectiveTask, attachments),
       extraInputs,
       workspacePolicy: currentBlueprintBinding.workspacePolicy,
       repoPath: currentBlueprintBinding.repoPath,
@@ -337,10 +344,14 @@ export function BlueprintStageEditComposer({
       onChange={(val) => setTaskTextByBp((prev) => ({ ...prev, [blueprint.blueprintId]: val }))}
       onSubmit={() => void handleDispatchRun()}
       submitting={submittingRun}
-      placeholder="输入本次任务需求，按上方流程运行…"
+      placeholder={
+        allowEmptyRun
+          ? '可选：补充本次运行说明，或直接点击「运行流程」'
+          : '输入本次任务需求，按上方流程运行…'
+      }
       submitLabel={submittingRun ? '启动中…' : '运行流程'}
       submitKind="start_dag"
-      allowEmptySubmit={!primaryInputField?.required}
+      allowEmptySubmit={allowEmptyRun}
       workspacePolicy={currentBlueprintBinding.workspacePolicy}
       workspaceLabel={currentBlueprintBinding.workspaceLabel}
       repoPath={currentBlueprintBinding.repoPath}

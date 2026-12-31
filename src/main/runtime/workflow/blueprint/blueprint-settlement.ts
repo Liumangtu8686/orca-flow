@@ -1,5 +1,8 @@
 import { parseReviewVerdict } from '#shared/workflow/session-model'
-import { formatFriendlyWorkflowError } from '#shared/workflow/workflow-error-copy'
+import {
+  formatExecutionFailureError,
+  formatFriendlyWorkflowError
+} from '#shared/workflow/workflow-error-copy'
 import type { BlueprintRuntimeState } from '#shared/workflow/workflow-phase6a-types'
 import { cleanStructuredStreamText } from '#shared/workflow/workflow-output-sanitizer'
 import type {
@@ -94,8 +97,13 @@ export function recordBlueprintExit(
     suspendForNeedsInput(engine, run, node, nodeSpec, parsed.detail || summary, now, events)
     return true
   }
+  const shellFailure =
+    failed && nodeSpec?.nodeKind === 'shell' ? formatExecutionFailureError(exit, 'shell') : null
   const reason = failed
-    ? exit.authMessage || summary || `Execution failed: ${exit.exitCode}`
+    ? exit.authMessage ||
+      shellFailure?.message ||
+      summary ||
+      `Execution failed: ${exit.exitCode ?? 'unknown'}`
     : parsed?.kind === 'REJECT'
       ? parsed.detail || 'Node rejected'
       : undefined
@@ -108,8 +116,16 @@ export function recordBlueprintExit(
       node.finishedAt = now
       if (prev !== 'Error' || !node.lastError) {
         node.lastError = {
-          code: exit.authBlocked ? 'CLI_UNAVAILABLE' : 'INTERNAL_ERROR',
-          message: exit.authMessage || summary || reason || '节点执行未通过，已原地停滞等待处理',
+          code: exit.authBlocked
+            ? 'CLI_UNAVAILABLE'
+            : (shellFailure?.code ??
+              (exit.timedOut ? 'PROCESS_TEARDOWN_TIMEOUT' : 'INTERNAL_ERROR')),
+          message:
+            exit.authMessage ||
+            shellFailure?.message ||
+            summary ||
+            reason ||
+            '节点执行未通过，已原地停滞等待处理',
           recoverable: true
         }
       }

@@ -71,8 +71,11 @@ export async function executeWorkflowLaunch(
       isResumeSubTurn
     })
     const hardDeadlineMs =
-      (node.attemptStartedAt ? Date.parse(node.attemptStartedAt) : Date.now()) + spec.hardTimeoutMs
-    if (Date.now() >= hardDeadlineMs) {
+      spec.hardTimeoutMs != null && spec.hardTimeoutMs > 0
+        ? (node.attemptStartedAt ? Date.parse(node.attemptStartedAt) : Date.now()) +
+          spec.hardTimeoutMs
+        : null
+    if (hardDeadlineMs !== null && Date.now() >= hardDeadlineMs) {
       throw new Error('PROCESS_TEARDOWN_TIMEOUT: Node hardTimeoutMs already exhausted')
     }
     const committed = await engine.commitPreSpawnMetadata(
@@ -162,7 +165,7 @@ async function spawnPreparedExecution(
   context: LaunchContext,
   prep: PreparedNodeLaunch,
   mcp: NodeMcpLaunchContext,
-  hardDeadlineMs: number,
+  hardDeadlineMs: number | null,
   forceFreshSession = false
 ): Promise<{
   handle: CliExecutionHandle
@@ -288,7 +291,7 @@ async function awaitExecutionSettlement(
   context: LaunchContext,
   prep: PreparedNodeLaunch,
   mcp: NodeMcpLaunchContext,
-  hardDeadlineMs: number,
+  hardDeadlineMs: number | null,
   initialHandle: CliExecutionHandle,
   usedSessionResume: boolean
 ): Promise<void> {

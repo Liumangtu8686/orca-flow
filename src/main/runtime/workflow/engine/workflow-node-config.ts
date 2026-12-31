@@ -12,6 +12,7 @@ import type {
 import { normalizeEffortForModel } from '../../../../shared/workflow/workflow-effort'
 import type { CliAdapter } from '../adapters/cli-adapter-types'
 import type { CliRadarService } from '../adapters/cli-radar-service'
+import { saveBlueprintState } from '../blueprint/blueprint-scheduler'
 import type { WorkflowEngine } from './workflow-engine'
 import {
   checkMutationHeaderGuards,
@@ -230,6 +231,39 @@ export async function executeUpdateNodeConfig(
 
     engine.db.transaction(() => {
       engine.db.updateRunSpec(run.runId, nextRunSpec, now)
+      if (run.blueprintState) {
+        const nextBlueprintState = {
+          ...run.blueprintState,
+          blueprint: {
+            ...run.blueprintState.blueprint,
+            stages: run.blueprintState.blueprint.stages.map((stage) => ({
+              ...stage,
+              nodes: stage.nodes.map((bpNode) => {
+                if (bpNode.nodeId !== node.nodeId) {
+                  return bpNode
+                }
+                if (bpNode.nodeKind === 'shell') {
+                  return validated.prompt !== undefined
+                    ? { ...bpNode, command: validated.prompt }
+                    : bpNode
+                }
+                if (bpNode.nodeKind === 'ai' && !isShell && params.cliId !== 'custom') {
+                  return {
+                    ...bpNode,
+                    cliId: params.cliId as typeof bpNode.cliId,
+                    customCommandRef: validated.customCommandRef,
+                    model: validated.model,
+                    effort: validated.effort,
+                    ...(validated.prompt !== undefined ? { prompt: validated.prompt } : {})
+                  }
+                }
+                return bpNode
+              })
+            }))
+          }
+        }
+        saveBlueprintState(engine, run.runId, nextBlueprintState, now, emitted)
+      }
       node.revision += 1
       if (params.cliId !== currentSpec.cliId) {
         node.nativeSessionId = null

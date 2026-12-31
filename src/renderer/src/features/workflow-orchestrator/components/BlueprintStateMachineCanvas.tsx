@@ -147,10 +147,8 @@ export function BlueprintStateMachineCanvas({
     })
   }, [isEditMode, snapshot, layout, nodeDetailsByKey])
 
-  const { scrollRef, viewport, fitCanvas, onPanPointerDown } = useBlueprintCanvasViewport(
-    layout,
-    selectedNodeId
-  )
+  const { scrollRef, viewport, fitCanvas, onPanPointerDown, consumePanDragSuppression } =
+    useBlueprintCanvasViewport(layout, selectedNodeId)
   const host = canvasHostSize(layout.width, layout.height, viewport)
 
   if (effectiveBlueprint.stages.length === 0) {
@@ -171,11 +169,12 @@ export function BlueprintStateMachineCanvas({
   const activeStageIndex = bpState?.stageIndex ?? -1
   const runCompleted = !isEditMode && snapshot?.run.state === 'Completed'
 
-  const { dropIds: triggeredDropIds, targetIds: triggeredTargetIds } = collectTriggeredRejectIds(
-    rejectHistory,
-    activeReject,
-    !isEditMode
-  )
+  const {
+    dropIds: triggeredDropIds,
+    targetIds: triggeredTargetIds,
+    edgeKeys: triggeredEdgeKeys,
+    bySourceNodeId: rejectBySourceNodeId
+  } = collectTriggeredRejectIds(rejectHistory, activeReject, !isEditMode)
   const latestReject = activeReject ?? rejectHistory.at(-1) ?? null
   const hasTriggeredReject = triggeredDropIds.size > 0
   const totalNodeCount = effectiveBlueprint.stages.reduce((sum, s) => sum + s.nodes.length, 0)
@@ -222,14 +221,24 @@ export function BlueprintStateMachineCanvas({
         data-view-mode={viewMode}
         data-canvas-scale={viewport.scale}
         className="relative min-h-0 min-w-0 flex-1 overflow-auto scrollbar-sleek"
-        onClick={(event) =>
-          onBlankCanvasClick(event, () => {
+        onPointerDown={onPanPointerDown}
+        onClick={(event) => {
+          const wasDragged = consumePanDragSuppression()
+          if (wasDragged) {
+            event.stopPropagation()
+            return
+          }
+          const dismissed = onBlankCanvasClick(event, () => {
             setPinnedEdgeId(null)
             onBackgroundClick?.()
           })
-        }
+          if (dismissed) {
+            event.stopPropagation()
+          }
+        }}
       >
         <div
+          data-testid="blueprint-canvas-host"
           className="relative shrink-0"
           style={{
             width: host.width,
@@ -237,6 +246,7 @@ export function BlueprintStateMachineCanvas({
           }}
         >
           <div
+            data-testid="blueprint-canvas-viewport-stage"
             className="absolute left-0 top-0"
             style={{
               width: layout.width,
@@ -244,13 +254,6 @@ export function BlueprintStateMachineCanvas({
               transform: `translate(${viewport.translateX - host.offsetX}px, ${viewport.translateY - host.offsetY}px) scale(${viewport.scale})`,
               transformOrigin: '0 0'
             }}
-            onPointerDown={onPanPointerDown}
-            onClick={(event) =>
-              onBlankCanvasClick(event, () => {
-                setPinnedEdgeId(null)
-                onBackgroundClick?.()
-              })
-            }
           >
             <BlueprintCanvasEdges
               layout={layout}
@@ -264,6 +267,8 @@ export function BlueprintStateMachineCanvas({
               }
               triggeredDropIds={triggeredDropIds}
               triggeredTargetIds={triggeredTargetIds}
+              triggeredEdgeKeys={triggeredEdgeKeys}
+              rejectBySourceNodeId={rejectBySourceNodeId}
               hasTriggeredReject={hasTriggeredReject}
               activeReject={activeReject}
               latestReject={latestReject}
@@ -465,7 +470,10 @@ export function BlueprintStateMachineCanvas({
           </div>
         </div>
       </div>
-      <div className="absolute bottom-3 right-3 z-20 inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-[#141416]/95 px-1.5 py-1 text-[11px] text-[#D4D4D8] shadow-lg">
+      <div
+        data-canvas-interactive="true"
+        className="absolute bottom-3 right-3 z-20 inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-[#141416]/95 px-1.5 py-1 text-[11px] text-[#D4D4D8] shadow-lg"
+      >
         <span data-testid="blueprint-canvas-zoom">{Math.round(viewport.scale * 100)}%</span>
         <button
           type="button"

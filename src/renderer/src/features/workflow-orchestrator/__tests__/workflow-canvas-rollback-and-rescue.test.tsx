@@ -117,6 +117,39 @@ function makeReleaseBlueprint(): WorkflowBlueprint {
   }
 }
 
+function makeRuntimeNode(
+  runId: string,
+  nodeId: string,
+  overrides: Partial<WorkflowRunSnapshot['nodes'][number]> = {}
+): WorkflowRunSnapshot['nodes'][number] {
+  return {
+    runId,
+    nodeId,
+    status: 'Idle',
+    approvalPhase: null,
+    revision: 0,
+    attemptSeq: 0,
+    attemptId: null,
+    activeExecutionId: null,
+    subTurnSeq: 1,
+    pendingRunIntent: 'none',
+    worktreePath: null,
+    worktreeBranch: null,
+    workspaceIntegrity: 'clean',
+    forced: false,
+    consumedInputs: [],
+    currentManifestId: null,
+    pendingApprovalManifestId: null,
+    promptOverride: null,
+    nativeSessionId: null,
+    usage: { inputTokens: 0, outputTokens: 0, durationMs: 0, retryCount: 0 },
+    lastError: null,
+    attemptStartedAt: null,
+    finishedAt: null,
+    ...overrides
+  }
+}
+
 describe('canvas rollback edge WYSIWYG & stall rescue UI controls', () => {
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -246,131 +279,44 @@ describe('canvas rollback edge WYSIWYG & stall rescue UI controls', () => {
         }
       },
       nodes: [
-        {
-          runId: 'run_stalled_01',
-          nodeId: 'n1_fetch',
+        makeRuntimeNode('run_stalled_01', 'n1_fetch', {
           status: 'Done',
-          approvalPhase: null,
           revision: 1,
           attemptSeq: 1,
           attemptId: 'att_1',
-          activeExecutionId: null,
-          subTurnSeq: 1,
-          pendingRunIntent: 'none',
-          worktreePath: null,
-          worktreeBranch: null,
-          workspaceIntegrity: 'clean',
-          forced: false,
-          consumedInputs: [],
           currentManifestId: 'mf_1',
-          pendingApprovalManifestId: null,
-          promptOverride: null,
-          nativeSessionId: null,
           usage: { inputTokens: 0, outputTokens: 0, durationMs: 100, retryCount: 0 },
-          lastError: null,
           attemptStartedAt: NOW,
           finishedAt: NOW
-        },
-        {
-          runId: 'run_stalled_01',
-          nodeId: 'n2_fix',
+        }),
+        makeRuntimeNode('run_stalled_01', 'n2_fix', {
           status: 'Done',
-          approvalPhase: null,
           revision: 1,
           attemptSeq: 1,
           attemptId: 'att_2',
-          activeExecutionId: null,
-          subTurnSeq: 1,
-          pendingRunIntent: 'none',
-          worktreePath: null,
-          worktreeBranch: null,
-          workspaceIntegrity: 'clean',
-          forced: false,
-          consumedInputs: [],
           currentManifestId: 'mf_2',
-          pendingApprovalManifestId: null,
-          promptOverride: null,
           nativeSessionId: 'sess_ai_2',
           usage: { inputTokens: 10, outputTokens: 10, durationMs: 100, retryCount: 0 },
-          lastError: null,
           attemptStartedAt: NOW,
           finishedAt: NOW
-        },
-        {
-          runId: 'run_stalled_01',
-          nodeId: 'n3_gates',
+        }),
+        makeRuntimeNode('run_stalled_01', 'n3_gates', {
           status: 'Error',
-          approvalPhase: null,
           revision: 1,
           attemptSeq: 1,
           attemptId: 'att_3',
-          activeExecutionId: null,
-          subTurnSeq: 1,
-          pendingRunIntent: 'none',
-          worktreePath: null,
-          worktreeBranch: null,
-          workspaceIntegrity: 'clean',
-          forced: false,
-          consumedInputs: [],
-          currentManifestId: null,
-          pendingApprovalManifestId: null,
-          promptOverride: null,
-          nativeSessionId: null,
           usage: { inputTokens: 0, outputTokens: 0, durationMs: 100, retryCount: 0 },
-          lastError: { code: 'INTERNAL_ERROR', message: '单测未通过', recoverable: true },
+          lastError: {
+            code: 'INTERNAL_ERROR',
+            message:
+              '本地脚本退出码 1:\n> pnpm tc:web\n\nsrc/app.ts(10,5): error TS2322: Type string is not assignable to number.',
+            recoverable: true
+          },
           attemptStartedAt: NOW,
           finishedAt: NOW
-        },
-        {
-          runId: 'run_stalled_01',
-          nodeId: 'n4_gate',
-          status: 'Idle',
-          approvalPhase: null,
-          revision: 0,
-          attemptSeq: 0,
-          attemptId: null,
-          activeExecutionId: null,
-          subTurnSeq: 1,
-          pendingRunIntent: 'none',
-          worktreePath: null,
-          worktreeBranch: null,
-          workspaceIntegrity: 'clean',
-          forced: false,
-          consumedInputs: [],
-          currentManifestId: null,
-          pendingApprovalManifestId: null,
-          promptOverride: null,
-          nativeSessionId: null,
-          usage: { inputTokens: 0, outputTokens: 0, durationMs: 0, retryCount: 0 },
-          lastError: null,
-          attemptStartedAt: null,
-          finishedAt: null
-        },
-        {
-          runId: 'run_stalled_01',
-          nodeId: 'n5_publish',
-          status: 'Idle',
-          approvalPhase: null,
-          revision: 0,
-          attemptSeq: 0,
-          attemptId: null,
-          activeExecutionId: null,
-          subTurnSeq: 1,
-          pendingRunIntent: 'none',
-          worktreePath: null,
-          worktreeBranch: null,
-          workspaceIntegrity: 'clean',
-          forced: false,
-          consumedInputs: [],
-          currentManifestId: null,
-          pendingApprovalManifestId: null,
-          promptOverride: null,
-          nativeSessionId: null,
-          usage: { inputTokens: 0, outputTokens: 0, durationMs: 0, retryCount: 0 },
-          lastError: null,
-          attemptStartedAt: null,
-          finishedAt: null
-        }
+        }),
+        makeRuntimeNode('run_stalled_01', 'n4_gate'),
+        makeRuntimeNode('run_stalled_01', 'n5_publish')
       ],
       blueprintState: {
         transitioning: false,
@@ -426,7 +372,18 @@ describe('canvas rollback edge WYSIWYG & stall rescue UI controls', () => {
           [stalledSnapshot.run.runId]: {
             snapshot: stalledSnapshot,
             lastSeq: 5,
-            liveLogsByNode: {},
+            liveLogsByNode: {
+              n3_gates: [
+                {
+                  id: 'log_1',
+                  nodeId: 'n3_gates',
+                  attemptSeq: 1,
+                  stream: 'stderr',
+                  chunk: '> pnpm tc:web\n\nerror TS2322: type mismatch',
+                  createdAt: NOW
+                }
+              ]
+            },
             activities: []
           }
         }
@@ -437,11 +394,26 @@ describe('canvas rollback edge WYSIWYG & stall rescue UI controls', () => {
     expect(screen.getByTestId('blueprint-header-status-pill').textContent).toContain('已停滞')
     expect(screen.getByTestId('blueprint-cancel-run-btn').textContent).toContain('终止本次运行')
 
-    // All 4 rescue actions visible
+    // Error summary skips `> pnpm tc:web` and blank lines, showing real TS error
+    expect(screen.getByTestId('canvas-rescue-bar').textContent).toContain('error TS2322')
+    expect(screen.getByTestId('canvas-rescue-bar').textContent).not.toContain('> pnpm tc:web')
+
+    // Shell node shows rerun, skip, rollback (since rejectPolicy is set), inspect-error; hides tweak
     expect(screen.getByTestId('canvas-rescue-rerun-btn')).toBeTruthy()
-    expect(screen.getByTestId('canvas-rescue-tweak-btn')).toBeTruthy()
+    expect(screen.queryByTestId('canvas-rescue-tweak-btn')).toBeNull()
     expect(screen.getByTestId('canvas-rescue-skip-btn')).toBeTruthy()
     expect(screen.getByTestId('canvas-rescue-rollback-btn')).toBeTruthy()
+    expect(screen.getByTestId('canvas-rescue-inspect-error-btn')).toBeTruthy()
+
+    // Clicking "查看报错" opens right drawer without duplicating rescue bar and auto-opens logs
+    fireEvent.click(screen.getByTestId('canvas-rescue-inspect-error-btn'))
+    expect(screen.getByTestId('blueprint-node-drawer')).toBeTruthy()
+    expect(screen.queryByTestId('drawer-rescue-bar')).toBeNull()
+    const processDisclosure = screen.getByTestId(
+      'blueprint-execution-process'
+    ) as HTMLDetailsElement
+    expect(processDisclosure.open).toBe(true)
+    expect(screen.getByTestId('blueprint-copy-process-log')).toBeTruthy()
 
     // Test rollback panel with AI target -> clearSession toggle defaults to unchecked, can be toggled & submitted
     fireEvent.click(screen.getByTestId('canvas-rescue-rollback-btn'))
@@ -462,19 +434,50 @@ describe('canvas rollback edge WYSIWYG & stall rescue UI controls', () => {
       clearSession: true
     })
 
-    // Test tweak+sync submit
+    // Switch stalled node to AI node n2_fix (rejectPolicy: null): shows tweak, hides rollback
+    const aiStalledSnap: WorkflowRunSnapshot = {
+      ...stalledSnapshot,
+      nodes: stalledSnapshot.nodes.map((n) =>
+        n.nodeId === 'n2_fix'
+          ? {
+              ...n,
+              status: 'Error',
+              lastError: { code: 'INTERNAL_ERROR', message: 'AI 响应异常', recoverable: true }
+            }
+          : n.nodeId === 'n3_gates'
+            ? { ...n, status: 'Idle', lastError: null }
+            : n
+      ),
+      blueprintState: { ...stalledSnapshot.blueprintState!, stageIndex: 1 }
+    }
+    act(() => {
+      useWorkflowOrchestratorStore.setState({
+        snapshotsByRunId: {
+          [aiStalledSnap.run.runId]: {
+            snapshot: aiStalledSnap,
+            lastSeq: 6,
+            liveLogsByNode: {},
+            activities: []
+          }
+        }
+      })
+    })
+    expect(screen.getByTestId('canvas-rescue-tweak-btn')).toBeTruthy()
+    expect(screen.queryByTestId('canvas-rescue-rollback-btn')).toBeNull()
+
+    // Test tweak+sync submit on AI node
     fireEvent.click(screen.getByTestId('canvas-rescue-tweak-btn'))
     fireEvent.change(screen.getByTestId('canvas-rescue-tweak-input'), {
-      target: { value: 'pnpm test:quick' }
+      target: { value: '请先检查 package.json' }
     })
     fireEvent.click(screen.getByTestId('canvas-rescue-sync-checkbox'))
     fireEvent.click(screen.getByTestId('canvas-rescue-tweak-submit'))
     await waitFor(() => expect(recoverCalls).toHaveLength(2))
     expect(recoverCalls[1]).toMatchObject({
       runId: 'run_stalled_01',
-      nodeId: 'n3_gates',
+      nodeId: 'n2_fix',
       action: 'rerun_node',
-      promptOverride: 'pnpm test:quick',
+      promptOverride: '请先检查 package.json',
       syncToBlueprint: true
     })
 
@@ -518,5 +521,310 @@ describe('canvas rollback edge WYSIWYG & stall rescue UI controls', () => {
       comment: '跳过拉取，直接改阶段2',
       targetNodeId: 'n2_fix'
     })
+  })
+
+  it('attributes loopback highlight and 已驳回 badge strictly to the triggering sourceNodeId', () => {
+    const base = makeReleaseBlueprint()
+    const sharedTargetBp: WorkflowBlueprint = {
+      ...base,
+      stages: base.stages.map((stage) => ({
+        ...stage,
+        nodes: stage.nodes.map((node) =>
+          node.nodeId === 'n3_gates'
+            ? { ...node, rejectPolicy: { targetNodeId: 'n1_fetch', maxLoops: 2 } }
+            : node
+        )
+      }))
+    }
+    const snap: WorkflowRunSnapshot = {
+      latestSeq: 3,
+      pendingInjections: [],
+      autonomous: null,
+      run: {
+        runId: 'run_reject_attr',
+        sessionId: 'sess_reject_attr',
+        threadId: 'run_reject_attr',
+        roundIndex: 1,
+        title: '归属测试',
+        mode: 'dag_workflow',
+        repoPath: null,
+        baseRef: null,
+        baseCommitSha: null,
+        concurrencyLimit: 1,
+        state: 'Running',
+        createdAt: NOW,
+        updatedAt: NOW,
+        blueprintId: sharedTargetBp.blueprintId,
+        spec: {
+          schemaVersion: '1.1.0',
+          sessionId: 'sess_reject_attr',
+          runId: 'run_reject_attr',
+          title: '归属测试',
+          mode: 'dag_workflow',
+          repoPath: null,
+          baseRef: null,
+          concurrencyLimit: 1,
+          globalConstraints: [],
+          nodes: [],
+          edges: []
+        }
+      },
+      nodes: [],
+      blueprintState: {
+        transitioning: false,
+        blueprintId: sharedTargetBp.blueprintId,
+        blueprint: sharedTargetBp,
+        inputs: { goal: '发布' },
+        stageIndex: 0,
+        generation: 1,
+        rejectCounts: { n3_gates: 1 },
+        rejectHistory: [
+          {
+            loopIndex: 1,
+            fromNodeId: 'n3_gates',
+            toNodeId: 'n1_fetch',
+            reason: '门禁失败',
+            triggeredBy: 'shell',
+            createdAt: NOW
+          }
+        ],
+        activeRejectEdge: null,
+        rejectReasons: {},
+        pendingReject: null,
+        circuitBreaker: null,
+        gateDecisions: [],
+        attempts: []
+      }
+    }
+
+    render(
+      <BlueprintStateMachineCanvas
+        blueprint={sharedTargetBp}
+        snapshot={snap}
+        viewMode="run_live"
+        nodeDetailsByKey={{}}
+        selectedNodeId={null}
+        inFlightActions={{}}
+        onSelectNode={() => {}}
+        onDecideGate={() => {}}
+      />
+    )
+
+    expect(
+      screen
+        .getByTestId('blueprint-reject-edge-n3_gates-n1_fetch')
+        .getAttribute('data-reject-triggered')
+    ).toBe('true')
+    expect(
+      screen
+        .getByTestId('blueprint-reject-edge-n4_gate-n1_fetch')
+        .getAttribute('data-reject-triggered')
+    ).toBe('false')
+    expect(screen.getByTestId('blueprint-reject-badge-n3_gates').textContent).toContain(
+      '已驳回 · 1/2'
+    )
+    expect(screen.queryByTestId('blueprint-reject-badge-n4_gate')).toBeNull()
+
+    // Multi-loopback edges targeting the same upstream node must be staggered onto distinct lanes
+    const editLayout = computeBlueprintCanvasLayout(sharedTargetBp, { viewMode: 'edit' })
+    const liveLayout = computeBlueprintCanvasLayout(sharedTargetBp, { viewMode: 'run_live' })
+    expect(editLayout.feedbackBus?.lanes).toHaveLength(2)
+    expect(editLayout.feedbackBus?.lanes[0]?.laneIndex).toBe(0)
+    expect(editLayout.feedbackBus?.lanes[1]?.laneIndex).toBe(1)
+    expect(editLayout.feedbackBus?.lanes[1]?.laneY).toBeGreaterThan(
+      editLayout.feedbackBus!.lanes[0]!.laneY
+    )
+    expect(liveLayout.feedbackBus?.lanes[0]?.laneIndex).toBe(0)
+    expect(liveLayout.feedbackBus?.lanes[1]?.laneIndex).toBe(1)
+    expect(liveLayout.feedbackBus?.lanes[1]?.laneY).toBeGreaterThan(
+      liveLayout.feedbackBus!.lanes[0]!.laneY
+    )
+  })
+
+  it('dismisses node drawer on blank canvas clicks without stalled auto-reopen and ignores canvas pan drags', () => {
+    const bp = makeReleaseBlueprint()
+    const makeStalledSnap = (attemptSeq: number, errorMessage: string): WorkflowRunSnapshot => ({
+      latestSeq: 10 + attemptSeq,
+      pendingInjections: [],
+      autonomous: null,
+      run: {
+        runId: 'run_dismiss_01',
+        sessionId: 'sess_dismiss_01',
+        threadId: 'run_dismiss_01',
+        roundIndex: 1,
+        title: '空白点击关闭抽屉测试',
+        mode: 'dag_workflow',
+        repoPath: null,
+        baseRef: null,
+        baseCommitSha: null,
+        concurrencyLimit: 1,
+        state: 'Paused',
+        createdAt: NOW,
+        updatedAt: NOW,
+        blueprintId: bp.blueprintId,
+        spec: {
+          schemaVersion: '1.1.0',
+          sessionId: 'sess_dismiss_01',
+          runId: 'run_dismiss_01',
+          title: '空白点击关闭抽屉测试',
+          mode: 'dag_workflow',
+          repoPath: null,
+          baseRef: null,
+          concurrencyLimit: 1,
+          globalConstraints: [],
+          nodes: [],
+          edges: []
+        }
+      },
+      nodes: [
+        makeRuntimeNode('run_dismiss_01', 'n3_gates', {
+          status: 'Error',
+          revision: attemptSeq,
+          attemptSeq,
+          attemptId: `att_${attemptSeq}`,
+          usage: { inputTokens: 0, outputTokens: 0, durationMs: 100, retryCount: 0 },
+          lastError: { code: 'INTERNAL_ERROR', message: errorMessage, recoverable: true },
+          attemptStartedAt: NOW,
+          finishedAt: NOW
+        })
+      ],
+      blueprintState: {
+        transitioning: false,
+        blueprintId: bp.blueprintId,
+        blueprint: bp,
+        inputs: { goal: '发布' },
+        stageIndex: 2,
+        generation: 0,
+        rejectCounts: {},
+        rejectHistory: [],
+        activeRejectEdge: null,
+        rejectReasons: {},
+        pendingReject: null,
+        circuitBreaker: null,
+        gateDecisions: [],
+        attempts: [],
+        sessionHold: 'stalled'
+      }
+    })
+
+    const initialSnap = makeStalledSnap(1, 'error TS2322: type mismatch')
+    act(() => {
+      useWorkflowOrchestratorStore.setState({
+        blueprintGroups: GROUPS,
+        blueprints: [bp],
+        selectedBlueprintId: bp.blueprintId,
+        selectedBlueprintNodeId: 'n3_gates',
+        blueprintNodeDrawerTab: 'live',
+        activeBlueprintRunIdByBlueprintId: { [bp.blueprintId]: initialSnap.run.runId },
+        snapshotsByRunId: {
+          [initialSnap.run.runId]: {
+            snapshot: initialSnap,
+            lastSeq: 11,
+            liveLogsByNode: {},
+            activities: []
+          }
+        }
+      })
+    })
+
+    render(<BlueprintWorkspaceStage />)
+    expect(screen.getByTestId('blueprint-node-drawer')).toBeTruthy()
+
+    // 1. Click inner host blank layer -> drawer closes and records dismissed state
+    fireEvent.click(screen.getByTestId('blueprint-canvas-host'))
+    expect(screen.queryByTestId('blueprint-node-drawer')).toBeNull()
+    expect(useWorkflowOrchestratorStore.getState().selectedBlueprintNodeId).toBeNull()
+    expect(
+      screen.getByTestId('blueprint-dot-grid').getAttribute('data-stalled-drawer-dismissed')
+    ).toBe('true')
+
+    // 2. Re-delivering the same stalled snapshot must not bounce/re-open the drawer
+    act(() => {
+      useWorkflowOrchestratorStore.setState({
+        snapshotsByRunId: {
+          [initialSnap.run.runId]: {
+            snapshot: { ...initialSnap, latestSeq: 12 },
+            lastSeq: 12,
+            liveLogsByNode: {},
+            activities: []
+          }
+        }
+      })
+    })
+    expect(screen.queryByTestId('blueprint-node-drawer')).toBeNull()
+
+    // 3. Clicking bottom "查看报错" re-opens drawer and clears dismissed flag
+    fireEvent.click(screen.getByTestId('canvas-rescue-inspect-error-btn'))
+    expect(screen.getByTestId('blueprint-node-drawer')).toBeTruthy()
+    expect(
+      screen.getByTestId('blueprint-dot-grid').getAttribute('data-stalled-drawer-dismissed')
+    ).toBe('false')
+
+    // 4. Click scaled viewport blank layer -> closes drawer
+    fireEvent.click(screen.getByTestId('blueprint-canvas-viewport-stage'))
+    expect(screen.queryByTestId('blueprint-node-drawer')).toBeNull()
+
+    // 5. Clicking a node card re-opens drawer; clicking stage box blank area / SVG / dot-grid closes it
+    fireEvent.click(screen.getByTestId('blueprint-node-card-n3_gates'))
+    expect(screen.getByTestId('blueprint-node-drawer')).toBeTruthy()
+    fireEvent.click(screen.getByTestId('blueprint-stage-box-st1'))
+    expect(screen.queryByTestId('blueprint-node-drawer')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('blueprint-node-card-n3_gates'))
+    const svg = screen.getByTestId('blueprint-state-machine-canvas').querySelector('svg')
+    expect(svg).toBeTruthy()
+    fireEvent.click(svg!)
+    expect(screen.queryByTestId('blueprint-node-drawer')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('blueprint-node-card-n3_gates'))
+    fireEvent.click(screen.getByTestId('blueprint-dot-grid'))
+    expect(screen.queryByTestId('blueprint-node-drawer')).toBeNull()
+
+    // 6. Interactive controls (zoom toolbar, rescue bar, drawer body) must not close drawer
+    fireEvent.click(screen.getByTestId('blueprint-node-card-n3_gates'))
+    fireEvent.click(screen.getByTestId('blueprint-canvas-zoom'))
+    fireEvent.click(screen.getByTestId('canvas-rescue-bar'))
+    fireEvent.click(screen.getByTestId('blueprint-node-drawer'))
+    expect(screen.getByTestId('blueprint-node-drawer')).toBeTruthy()
+
+    // 7. Dragging the canvas (pan > threshold) must not trigger dismiss on mouse/pointer release click
+    const canvas = screen.getByTestId('blueprint-state-machine-canvas')
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 100, clientY: 100 })
+    fireEvent.pointerMove(window, { clientX: 160, clientY: 130 })
+    fireEvent.pointerUp(window, { clientX: 160, clientY: 130 })
+    fireEvent.click(canvas)
+    expect(screen.getByTestId('blueprint-node-drawer')).toBeTruthy()
+
+    // 8. Small pointer jitter within click threshold still dismisses the drawer
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 100, clientY: 100 })
+    fireEvent.pointerMove(window, { clientX: 102, clientY: 101 })
+    fireEvent.pointerUp(window, { clientX: 102, clientY: 101 })
+    fireEvent.click(canvas)
+    expect(screen.queryByTestId('blueprint-node-drawer')).toBeNull()
+
+    // 9. Closing via drawer × records dismissed state, and a new attempt/error resets it
+    fireEvent.click(screen.getByTestId('blueprint-node-card-n3_gates'))
+    fireEvent.click(screen.getByTestId('blueprint-drawer-close-btn'))
+    expect(screen.queryByTestId('blueprint-node-drawer')).toBeNull()
+    expect(
+      screen.getByTestId('blueprint-dot-grid').getAttribute('data-stalled-drawer-dismissed')
+    ).toBe('true')
+
+    const nextAttemptSnap = makeStalledSnap(2, 'error TS2345: new error')
+    act(() => {
+      useWorkflowOrchestratorStore.setState({
+        snapshotsByRunId: {
+          [nextAttemptSnap.run.runId]: {
+            snapshot: nextAttemptSnap,
+            lastSeq: 13,
+            liveLogsByNode: {},
+            activities: []
+          }
+        }
+      })
+    })
+    expect(
+      screen.getByTestId('blueprint-dot-grid').getAttribute('data-stalled-drawer-dismissed')
+    ).toBe('false')
   })
 })

@@ -110,6 +110,7 @@ export class WorkflowControlService {
       const runId = (payload as { runId?: string } | null)?.runId
       if (
         method.startsWith('workflow.node.') &&
+        method !== 'workflow.node.updateConfig' &&
         runId &&
         this.engine.db.getRun(runId)?.blueprintState
       ) {

@@ -13,6 +13,7 @@ import {
   sessionRunIds
 } from './orchestrator-blueprint-run-lists'
 import { holdRunDelete, releaseRunDelete } from './orchestrator-optimistic-deletes'
+import { unsubscribeRunStream } from './orchestrator-subscriptions'
 import type {
   DraftAttachment,
   OrchestratorNotice,
@@ -284,7 +285,60 @@ export function createRunActions({
           set({ notice: makeNotice('error', res.message, res.code) })
           return false
         }
+        const before = get()
+        const affectedBlueprintIds = new Set<string>()
+        const snapBpId = before.snapshotsByRunId[runId]?.snapshot.blueprintState?.blueprintId
+        if (snapBpId) {
+          affectedBlueprintIds.add(snapBpId)
+        }
+        for (const [bpId, items] of Object.entries(before.blueprintRunsByBlueprintId)) {
+          if (items.some((item) => item.runId === runId)) {
+            affectedBlueprintIds.add(bpId)
+          }
+        }
+        for (const [bpId, activeId] of Object.entries(before.activeBlueprintRunIdByBlueprintId)) {
+          if (activeId === runId) {
+            affectedBlueprintIds.add(bpId)
+          }
+        }
+        unsubscribeRunStream(runId)
+        set((state) => {
+          const nextRuns = state.runs.map((item) =>
+            item.runId === runId
+              ? {
+                  ...item,
+                  state: 'Cancelled' as const,
+                  waitingApprovalCount: 0,
+                  waitingGateCount: 0,
+                  waitingUserReply: false
+                }
+              : item
+          )
+          const nextBpRuns: typeof state.blueprintRunsByBlueprintId = {
+            ...state.blueprintRunsByBlueprintId
+          }
+          for (const bpId of affectedBlueprintIds) {
+            const list = nextBpRuns[bpId]
+            if (list) {
+              nextBpRuns[bpId] = list.map((item) =>
+                item.runId === runId
+                  ? {
+                      ...item,
+                      state: 'Cancelled' as const,
+                      waitingApprovalCount: 0,
+                      waitingGateCount: 0,
+                      waitingUserReply: false
+                    }
+                  : item
+              )
+            }
+          }
+          return { runs: nextRuns, blueprintRunsByBlueprintId: nextBpRuns }
+        })
         await get().loadRunSnapshot(runId, { forceAuthoritative: true })
+        await Promise.all(
+          Array.from(affectedBlueprintIds).map((bpId) => get().loadBlueprintRuns(bpId))
+        )
         void get().refreshRuns()
         return true
       }),

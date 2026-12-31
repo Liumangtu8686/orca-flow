@@ -163,6 +163,40 @@ export function createUpdateNodeConfigAction(deps: NodeActionDeps) {
         const nextNodes = res.node
           ? bundle.snapshot.nodes.map((n) => (n.nodeId === nodeId ? res.node! : n))
           : bundle.snapshot.nodes
+        const nextBlueprintState = bundle.snapshot.blueprintState
+          ? {
+              ...bundle.snapshot.blueprintState,
+              blueprint: {
+                ...bundle.snapshot.blueprintState.blueprint,
+                stages: bundle.snapshot.blueprintState.blueprint.stages.map((stage) => ({
+                  ...stage,
+                  nodes: stage.nodes.map((bpNode) => {
+                    if (bpNode.nodeId !== nodeId) {
+                      return bpNode
+                    }
+                    if (bpNode.nodeKind === 'shell') {
+                      return { ...bpNode, command: res.data.nodeSpec.prompt }
+                    }
+                    if (
+                      bpNode.nodeKind === 'ai' &&
+                      res.data.nodeSpec.cliId !== 'shell' &&
+                      res.data.nodeSpec.cliId !== 'custom'
+                    ) {
+                      return {
+                        ...bpNode,
+                        cliId: res.data.nodeSpec.cliId as typeof bpNode.cliId,
+                        customCommandRef: res.data.nodeSpec.customCommandRef,
+                        model: res.data.nodeSpec.model,
+                        effort: res.data.nodeSpec.effort,
+                        prompt: res.data.nodeSpec.prompt
+                      }
+                    }
+                    return bpNode
+                  })
+                }))
+              }
+            }
+          : bundle.snapshot.blueprintState
         return {
           notice,
           panes: syncPanesDraftNodeConfig(
@@ -178,6 +212,7 @@ export function createUpdateNodeConfigAction(deps: NodeActionDeps) {
               ...bundle,
               snapshot: {
                 ...bundle.snapshot,
+                ...(nextBlueprintState ? { blueprintState: nextBlueprintState } : {}),
                 run: {
                   ...bundle.snapshot.run,
                   spec: { ...bundle.snapshot.run.spec, nodes: nextSpecNodes }

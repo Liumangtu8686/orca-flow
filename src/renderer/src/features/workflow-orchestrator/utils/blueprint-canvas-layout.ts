@@ -16,6 +16,7 @@ export const NODE_BASE_HEIGHT = 140
 export const NODE_GATE_HEIGHT = NODE_BASE_HEIGHT
 export const NODE_GAP_Y = 20
 export const FEEDBACK_BUS_GAP_Y = 54
+export const FEEDBACK_LANE_STEP_Y = 36
 export const FEEDBACK_BUS_BOTTOM_PAD = 42
 export const ADD_STAGE_SLOT_WIDTH = 136
 
@@ -92,11 +93,15 @@ export type FeedbackRiserStem = {
 }
 
 export type FeedbackTargetLane = {
+  laneId: string
+  laneIndex: number
+  fromNodeId: string
   targetNodeId: string
   targetTitle: string
   laneY: number
   minX: number
   maxX: number
+  labelX: number
   riserX: number
   toY: number
   maxLoops: number
@@ -152,8 +157,13 @@ function buildFeedbackBus(
   maxStageBottom: number
 ): UnifiedFeedbackBusLayout | null {
   const baseBusY = maxStageBottom + FEEDBACK_BUS_GAP_Y
-  const targetOrder: string[] = []
-  const dropsByTarget = new Map<string, FeedbackDropStem[]>()
+  type RawLoopbackEdge = {
+    from: NodeCardLayout
+    target: NodeCardLayout
+    maxLoops: number
+    span: number
+  }
+  const rawEdges: RawLoopbackEdge[] = []
   const maxLoopsSet = new Set<number>()
 
   for (const layout of nodes) {
@@ -165,65 +175,121 @@ function buildFeedbackBus(
     if (!target || target.stageIndex >= layout.stageIndex) {
       continue
     }
-    let list = dropsByTarget.get(policy.targetNodeId)
-    if (!list) {
-      list = []
-      dropsByTarget.set(policy.targetNodeId, list)
-      targetOrder.push(policy.targetNodeId)
-    }
-    const laneY = baseBusY + targetOrder.indexOf(policy.targetNodeId) * 28
-    list.push({
-      fromNodeId: layout.node.nodeId,
-      targetNodeId: policy.targetNodeId,
+    rawEdges.push({
+      from: layout,
+      target,
       maxLoops: policy.maxLoops,
-      x: layout.bottomPort.x,
-      fromY: layout.bottomPort.y,
-      busY: laneY
+      span: Math.abs(layout.bottomPort.x - target.bottomPort.x)
     })
     maxLoopsSet.add(policy.maxLoops)
   }
 
-  if (targetOrder.length === 0) {
+  if (rawEdges.length === 0) {
     return null
   }
 
-  const lanes: FeedbackTargetLane[] = targetOrder.map((targetNodeId, idx) => {
-    const target = nodeById[targetNodeId]!
-    const laneY = baseBusY + idx * 28
-    const laneDrops = dropsByTarget.get(targetNodeId) ?? []
-    const xs = [...laneDrops.map((d) => d.x), target.bottomPort.x]
-    const laneMaxLoops = Math.max(...laneDrops.map((d) => d.maxLoops))
+  // Shorter inner loops stay closer to cards; longer outer loops sit cleanly underneath.
+  rawEdges.sort(
+    (a, b) =>
+      a.span - b.span ||
+      a.target.stageIndex - b.target.stageIndex ||
+      a.from.stageIndex - b.from.stageIndex ||
+      a.from.node.nodeId.localeCompare(b.from.node.nodeId)
+  )
+
+  // Slight horizontal spread when multiple loopback edges target the same node so arrowheads don't overlap.
+  const edgesPerTarget = new Map<string, number>()
+  for (const edge of rawEdges) {
+    edgesPerTarget.set(
+      edge.target.node.nodeId,
+      (edgesPerTarget.get(edge.target.node.nodeId) ?? 0) + 1
+    )
+  }
+  const targetRiserCursor = new Map<string, number>()
+
+  // Assign staggered bottom track laneIndex via interval packing (with horizontal padding for labels).
+  const laneOccupiedIntervals: { minX: number; maxX: number }[][] = []
+  const LABEL_CLEARANCE_PX = 40
+
+  const lanes: FeedbackTargetLane[] = rawEdges.map((edge) => {
+    const targetId = edge.target.node.nodeId
+    const totalForTarget = edgesPerTarget.get(targetId) ?? 1
+    const riserIdx = targetRiserCursor.get(targetId) ?? 0
+    targetRiserCursor.set(targetId, riserIdx + 1)
+    const riserOffset = totalForTarget > 1 ? (riserIdx - (totalForTarget - 1) / 2) * 12 : 0
+    const riserX = edge.target.bottomPort.x + riserOffset
+    const dropX = edge.from.bottomPort.x
+    const minX = Math.min(dropX, riserX)
+    const maxX = Math.max(dropX, riserX)
+
+    let laneIndex = 0
+    while (laneIndex < laneOccupiedIntervals.length) {
+      const overlaps = laneOccupiedIntervals[laneIndex]!.some(
+        (interval) =>
+          minX <= interval.maxX + LABEL_CLEARANCE_PX && maxX + LABEL_CLEARANCE_PX >= interval.minX
+      )
+      if (!overlaps) {
+        break
+      }
+      laneIndex += 1
+    }
+    if (!laneOccupiedIntervals[laneIndex]) {
+      laneOccupiedIntervals[laneIndex] = []
+    }
+    laneOccupiedIntervals[laneIndex]!.push({ minX, maxX })
+
+    const laneY = baseBusY + laneIndex * FEEDBACK_LANE_STEP_Y
+    const drop: FeedbackDropStem = {
+      fromNodeId: edge.from.node.nodeId,
+      targetNodeId: targetId,
+      maxLoops: edge.maxLoops,
+      x: dropX,
+      fromY: edge.from.bottomPort.y,
+      busY: laneY
+    }
     return {
-      targetNodeId,
-      targetTitle: target.node.title,
+      laneId: `${edge.from.node.nodeId}->${targetId}`,
+      laneIndex,
+      fromNodeId: edge.from.node.nodeId,
+      targetNodeId: targetId,
+      targetTitle: edge.target.node.title,
       laneY,
-      minX: Math.min(...xs),
-      maxX: Math.max(...xs),
-      riserX: target.bottomPort.x,
-      toY: target.bottomPort.y,
-      maxLoops: laneMaxLoops,
-      drops: laneDrops.map((d) => ({ ...d, busY: laneY }))
+      minX,
+      maxX,
+      labelX: (minX + maxX) / 2,
+      riserX,
+      toY: edge.target.bottomPort.y,
+      maxLoops: edge.maxLoops,
+      drops: [drop]
     }
   })
 
   const drops = lanes.flatMap((lane) => lane.drops)
-  const risers: FeedbackRiserStem[] = lanes.map((lane) => ({
-    targetNodeId: lane.targetNodeId,
-    targetTitle: lane.targetTitle,
-    x: lane.riserX,
-    busY: lane.laneY,
-    toY: lane.toY
-  }))
+  const risersByTarget = new Map<string, FeedbackRiserStem>()
+  for (const lane of lanes) {
+    const existing = risersByTarget.get(lane.targetNodeId)
+    if (!existing || lane.laneY > existing.busY) {
+      risersByTarget.set(lane.targetNodeId, {
+        targetNodeId: lane.targetNodeId,
+        targetTitle: lane.targetTitle,
+        x: nodeById[lane.targetNodeId]!.bottomPort.x,
+        busY: lane.laneY,
+        toY: lane.toY
+      })
+    }
+  }
+  const risers: FeedbackRiserStem[] = Array.from(risersByTarget.values())
 
   const allXs = [...drops.map((d) => d.x), ...risers.map((r) => r.x)]
   const minX = Math.min(...allXs)
   const maxX = Math.max(...allXs)
-  const maxBusY = lanes.at(-1)?.laneY ?? baseBusY
+  const maxBusY = Math.max(...lanes.map((lane) => lane.laneY))
   const labelX = (minX + maxX) / 2
   const maxLoops = maxLoopsSet.size === 1 ? [...maxLoopsSet][0]! : Math.max(...maxLoopsSet)
+  const uniqueTargets = new Set(lanes.map((lane) => lane.targetNodeId))
   const labelText =
-    risers.length === 1
-      ? `驳回退回至「${risers[0]!.targetTitle}」· 最多 ${maxLoops} 次`
+    uniqueTargets.size === 1
+      ? `驳回退回至「${lanes[0]!.targetTitle}」· 最多 ${maxLoops} 次`
       : `驳回退回 · 最多 ${maxLoops} 次`
 
   return {
