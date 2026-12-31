@@ -11,7 +11,7 @@ description: 上游同步发布工作流的第 1 节点。幂等检测 upstream�
 
 ## 边界
 
-只允许新增或修复下列路径，外加本机 `.git/config` 里的 `upstream` 与仓库级代理：
+只允许新增或修复下列路径，外加本机 `.git/config` 里的 `upstream`、仓库级代理与本地非交互凭证配置（`credential.helper` / `credential.username`，不进提交）：
 
 - `scripts/release-flow/*.mjs`
 - `.github/workflows/release-flow.yml`
@@ -42,28 +42,47 @@ description: 上游同步发布工作流的第 1 节点。幂等检测 upstream�
 
 ## 检测
 
-在仓库根按顺序做。除依赖兜底安装外，只做静态检查，不运行这四个业务脚本。
+在仓库根按顺序做。除依赖兜底安装外，只做检查，不运行那四个业务脚本。
+
+**前置：环境预检（只读，优先执行）。** 若 `scripts/release-flow/preflight-env.mjs` 存在，在执行下面 0–5 之前先运行 `node scripts/release-flow/preflight-env.mjs`；退出码非 0 时立即停止，把 `[fail]` 项原样告诉用户，不要继续安装依赖、自举脚本或提交。该脚本只读检测：
+
+- Node（按 `package.json` 的 `engines.node`，当前 24）、pnpm（按 `packageManager`，当前 12.18.0）、git 是否可用；
+- 工作区是否为 Git 仓库根、可读写，`origin` 是否已配置且不指向 `stablyai/orca`；
+- 非交互 `git push --dry-run origin HEAD:refs/heads/orchestrator/main`（子进程环境注入 `GIT_TERMINAL_PROMPT=0`、`GCM_INTERACTIVE=never`、清空 `GIT_ASKPASS`/`SSH_ASKPASS`）：验证推送凭证。多账号 GCM 需在本机 `.git/config` 设置 `credential.username=<账号>` 并让 `credential.helper` 使用 `manager`（或用 `GH_TOKEN`/`GITHUB_TOKEN`），否则会失败并提示；该预检不推送、不建标签；
+- Windows 下 PowerShell 与 WMI `Win32_Process` 是否可用（预览节点依赖）；
+- **按当前蓝图动态检测 AI CLI，禁止写死 `grok` 或任何具体模型**：从环境变量 `ORCA_RUN_BOARD_PATH` 与 `ORCA_WF_RUN_ID` 推导 `workflow.sqlite`，只读读取 `workflow_runs.blueprint_state_json`（缺失时回退 `spec_json`），收集当前蓝图所有 AI 节点配置的 `cliId` 与 `model`，再按 `cliId` 查对应内置 CLI 映射（`agy`→`agy`、`codex`→`codex`、`gemini`→`gemini`、`claude`→`claude`、`kiro`→`kiro-cli`/`kiro`、`opencode`→`opencode`、`grok`→`grok`、`cursor`→`cursor-agent`），逐个检查可执行文件是否在 PATH、`--version` 是否可执行、登录态是否有效（各 CLI 的 `authArgs`，或 `OPENAI_API_KEY`/`GEMINI_API_KEY`/`GOOGLE_API_KEY`/`ANTHROPIC_API_KEY` 等环境变量）。蓝图里 AI 节点改成其他 CLI/模型时自动跟随新配置检测；`custom` CLI 无法从蓝图解析命令，只输出警告需人工确认。缺少工作流环境变量或数据库时只警告，不猜测、不写死默认 CLI。
+
+若 `preflight-env.mjs` 原本不存在、在本轮按第 3 项被补齐，则补齐后再执行一次；通过后才可放行阶段 2。
 
 0. **冷启动依赖（幂等自检）。** 无论 `scripts/release-flow` 与 `release-flow.yml` 是否已存在，均检测仓库根 `node_modules/.modules.yaml` 是否存在：若缺失则自动执行 `pnpm install --frozen-lockfile`（严禁暂存或提交 `node_modules`）；已存在则跳过，不产生仓库文件变更。
 1. **远端。** `git remote get-url upstream` 失败则 `git remote add upstream https://github.com/stablyai/orca.git`。URL 不一致则停止并报告实际值，不要 `set-url`。
 2. **代理。** `GIT_TERMINAL_PROMPT=0 git ls-remote --heads https://github.com/stablyai/orca.git HEAD`。失败时只读取仓库级 `git config --local --get http.proxy` 与 `https.proxy`；有值才 `--unset` 对应键，然后重试一次。仍失败则停止。不要动 `--global` 或 `--system`。
-3. **四个脚本。** 每个文件存在，首行为对应标记，且含下列记号：
+3. **五个脚本。** 每个文件存在，首行为对应标记，且含下列记号：
    - `scripts/release-flow/fetch-and-merge.mjs`：`// orca-flow-sync-ops:fetch-and-merge`，`upstream/main`，`--no-ff`，`--no-commit`
    - `scripts/release-flow/run-gates.mjs`：`// orca-flow-sync-ops:run-gates`，`node_modules/.modules.yaml`，`pnpm install --frozen-lockfile`，`pnpm tc:node`，`pnpm tc:web`，`--maxWorkers=2`，`--deny-warnings`
    - `scripts/release-flow/launch-preview.mjs`：`// orca-flow-sync-ops:launch-preview`，`--user-data-dir`，`ORCA_DEV_USER_DATA_PATH`，`out/main/index.js`，`build:electron-vite`
    - `scripts/release-flow/publish-tag.mjs`：`// orca-flow-sync-ops:publish-tag`，`orchestrator/main`，`flow-`，以及拒绝 `stablyai/orca` 作为 push URL 的判断
+   - `scripts/release-flow/preflight-env.mjs`：`// orca-flow-sync-ops:preflight-env`，`ORCA_RUN_BOARD_PATH`，`ORCA_WF_RUN_ID`，`blueprint_state_json`，`git push --dry-run`，`CLI_SPECS`（映射内置 `cliId` 到命令，不写死单个 AI 模型）
 4. **`release-flow.yml`。** 含 `flow-*`、`build-windows`、`build-macos`、`publish-release`、`needs:`、`contents: write`、`macos-15`、`macos-15-intel`、`build:release`、`ensure:electron-runtime`、`pinned-node-downloads.mjs`、`electron-builder`、`--win`、`--mac`、`dmg`、`zip`、`--publish never`、`ORCA_WINDOWS_SIGNING_PROVIDER`、`unsigned`、`CSC_IDENTITY_AUTO_DISCOVERY`、`CSC_NAME`、`orca-windows-setup.exe`、`orca-macos-`、`xattr -cr`。
 5. **`sync-upstream.yml`。** 环境变量 `ORCA_FLOW_SKIP_MAIN_MIRROR=1` 时跳过本项，缺文件不算失败。否则文件须含 `upstream/main`、`--ff-only`、`git push origin main`，且不含 `orchestrator/main`。
 
-0–2 的冷启动依赖安装与 git 配置修复不算「部署了仓库文件」。3–5 全部通过时，只输出 `基建已就绪，跳过部署`，然后放行阶段 2。任一必需项缺失或记号不全时，只重写不合格文件，再进入交接。不要改已经通过的文件。
+0–2 的冷启动依赖安装与 git 配置修复不算「部署了仓库文件」。环境预检通过且 3–5 全部通过时，只输出 `基建已就绪，跳过部署`，然后放行阶段 2。环境预检失败则直接停止并报告，不允许「已就绪」放行。任一必需脚本或配置缺失、记号不全时，只重写不合格文件，再进入交接。不要改已经通过的文件。
 
 ## 脚本契约
 
-四个脚本都是仓库根下的跨平台 `.mjs`：`node:` 内置模块，`spawnSync(git/pnpm, argv, { shell: false })`，stdio 的 JSON 一行写到 stdout，日志写 stderr。跳过也是退出码 0，失败才是非 0。不要 `shell: true`。所有 `spawnSync(git/pnpm, …)` 显式设置 `maxBuffer`（至少 32 MiB）：上游合并的变更文件名清单可达约 1.4 MB，Node 默认 1 MiB 缓冲会触发 `ENOBUFS`。
+五个脚本都是仓库根下的跨平台 `.mjs`：`node:` 内置模块，`spawnSync(git/pnpm, argv, { shell: false })`。四个业务脚本（`fetch-and-merge`、`run-gates`、`launch-preview`、`publish-tag`）把 JSON 一行写到 stdout、日志写 stderr；跳过也是退出码 0，失败才是非 0。`preflight-env.mjs` 是只读预检，每条结果写一行 `[ok]`/`[fail]`/`[warn]`/`[info]` 到 stdout，退出码非 0 表示存在失败项。四个业务脚本不要 `shell: true`；`preflight-env.mjs` 仅在 Windows 执行 `.cmd/.bat` 形式的 AI CLI 时允许 `shell: true`（命令与参数来自脚本内置常量映射，不接受外部输入）。所有 `spawnSync` 显式设置 `maxBuffer`（至少 16–32 MiB）：上游合并的变更文件名清单可达约 1.4 MB，Node 默认 1 MiB 缓冲会触发 `ENOBUFS`。
 
 **路径可迁移（换电脑/换项目目录）：** 仓库可以位于任意目录，不要写死盘符或机器绝对路径。脚本用 `import.meta.dirname` 推导仓库根（`<repo>/scripts/release-flow/*.mjs` 上两级）并切到仓库根；缓存与预览 profile 分别放在当前用户 `homedir` 下的 `.cache/orca-flow-sync` 与 `.cache/orca-flow-preview`。换电脑/换目录后：`run-gates.mjs` 会按 `pnpm-lock.yaml` 自动安装依赖，`launch-preview.mjs` 会重新执行 `pnpm run build:electron-vite` 与 `pnpm run ensure:electron-runtime` 以匹配本机 ABI 并生成 `out/`；编排台里绑定的工作区目录（如 `orca-flow-sync · Git`）需指向新路径。
 
 **强约束可重入幂等（匹配失败原地停滞 + 单节点重跑）：** 每个脚本都必须假设上一次执行可能在中途失败并被人工原地重跑，不得因前次已完成的半步状态（如合并已完成、`gates.json`/`preview.json` 已写入、合并提交已落盘、同日 tag 已指向当前 `HEAD`）而报错卡死；但若出现真实冲突、门禁失败、二进制缺失或同名 tag 指向其他提交，必须明确失败退出。
+
+### preflight-env.mjs
+
+- 只读环境预检：不改仓库、不写 `.git/config`、不改 `origin`、不真正推送；Git 只执行 `rev-parse`、`remote get-url`、`push --dry-run`。
+- 运行时：按 `package.json` 的 `engines.node` 与 `packageManager` 校验 Node（当前 24）与 pnpm（当前 12.18.0），检查 `git --version`；校验工作区是 Git 仓库根、可读写，`origin` 存在且不指向 `stablyai/orca`。
+- 推送凭证：在清理后的环境（`GIT_TERMINAL_PROMPT=0`、`GCM_INTERACTIVE=never`、`GIT_ASKPASS=''`、`SSH_ASKPASS=''`）执行 `git push --dry-run origin HEAD:refs/heads/orchestrator/main`，超时 45 秒；认证/提示被禁用/超时判失败并提示配置本地 `credential.username`（多账号 GCM）或 `GH_TOKEN`/`GITHUB_TOKEN`，远端非快进只警告（认证已通）。
+- Windows：检查系统 PowerShell 存在且 `Get-CimClass Win32_Process` 可用（预览节点依赖 PowerShell/WMI）。
+- **AI CLI 动态发现（禁止写死 `grok` 或任何模型）**：从 `ORCA_RUN_BOARD_PATH` 上溯两级得到 `<project>/workflow.sqlite`，用 `ORCA_WF_RUN_ID` 只读查询 `workflow_runs.blueprint_state_json`（缺失回退 `spec_json`），收集所有 AI 节点的 `cliId` 与 `model`；按 `CLI_SPECS` 映射（`agy`/`codex`/`gemini`/`claude`/`kiro`/`opencode`/`grok`/`cursor` 各自命令与版本参数）在 PATH 查找可执行文件，执行 `--version` 与登录/鉴权检查（各 CLI 的 `authArgs`，或对应 `authEnvVars` 已设置），登录探测超时 30 秒。`custom` 只警告需人工确认；未知 `cliId` 失败并提示补充映射。蓝图里更换 AI CLI 或模型时自动按新配置检测，不改脚本。缺少工作流环境变量或数据库时只警告并跳过 AI CLI 检测，不猜测默认 CLI。
 
 ### fetch-and-merge.mjs
 
