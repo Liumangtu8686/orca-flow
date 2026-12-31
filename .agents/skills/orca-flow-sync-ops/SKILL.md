@@ -1,0 +1,104 @@
+---
+name: orca-flow-sync-ops
+description: 上游同步发布工作流的第 1 节点。幂等检测 upstream、scripts/release-flow 与 release-flow.yml，缺则自举并单独提交，齐则输出「基建已就绪，跳过部署」。
+---
+
+# orca-flow-sync-ops
+
+编排台第 1 节点：基础设施检测与自举。后续节点才运行拉取、门禁、预览和打标签。本节点不执行那四步。
+
+技能必须留在 `.agents/skills/orca-flow-sync-ops/SKILL.md`。`WorkflowSkillsBridge.listSkills` 通过 `buildSkillDiscoverySources` 扫描仓库根 `.agents/skills`（`sourceKind: repo`），选择器显示 frontmatter `name`。`.orca/skills` 不在扫描根中。该目录被 `/.agents/skills/` 忽略；本文件已强制跟踪，不要移动、取消跟踪或改 `name`。
+
+## 边界
+
+只允许新增或修复下列路径，外加本机 `.git/config` 里的 `upstream` 与仓库级代理：
+
+- `scripts/release-flow/*.mjs`
+- `.github/workflows/release-flow.yml`
+- `.github/workflows/sync-upstream.yml`（可选镜像，见下）
+
+禁止修改官方源码与打包定义：`src/`、`config/`、`package.json`、已有 workflow、锁文件。禁止 `git push upstream`，禁止把 `origin` 推到 `https://github.com/stablyai/orca.git` 或 `git@github.com:stablyai/orca.git`。禁止 `--no-verify`、裸 `tsc`、裸 `vitest`。代理与 remote 的修改不进提交。
+
+`package.json` 里下面「已核对事实」的脚本名、`engines.node` 或 `packageManager` 对不上时，停止并先改正本技能的事实段，不要另造打包命令。
+
+## 已核对事实
+
+来源：`package.json`、`.github/workflows/dev-channel-win-build.yml`、`config/electron-builder.config.cjs`、`config/scripts/desktop-distribution/windows/windows-pe-short-version.cjs`、`src/main/startup/windows-startup/windows-app-data-path.ts`。
+
+- Node：`engines.node` 为 `24`。Actions 用 `actions/setup-node@v6`，`node-version-file: package.json`。
+- pnpm：`packageManager` 为 `pnpm@12.18.0`。Actions 用 `pnpm/setup@v2`（`install: false`），然后 `pnpm install --frozen-lockfile`。
+- 云端 Windows 无签名打包（与 dev channel 的 stage 步骤同形，不要用 `pnpm run build:win`，那条会先跑完整 `typecheck`）：
+  1. `pnpm run build:release`
+  2. `pnpm run ensure:electron-runtime`
+  3. `pnpm exec electron-builder --config config/electron-builder.config.cjs --win --publish never`
+- 本机跨平台别名：Windows `pnpm run build:win`；macOS 无签名 `pnpm run build:mac`（禁止 `build:mac:release` 与 `ORCA_MAC_RELEASE=1`）；Linux `pnpm run build:linux`。release-flow 只跑上面的 Windows 三步。
+- 无签名环境变量：`ORCA_WINDOWS_SIGNING_PROVIDER=unsigned`（未设置时同样是 `unsigned`；`signpath` 与 `azure` 不是），以及 `CSC_IDENTITY_AUTO_DISCOVERY=false`。不要设置 `CSC_LINK`、`WIN_CSC_LINK`、`CSC_KEY_PASSWORD`、`WIN_CSC_KEY_PASSWORD`、`ORCA_WIN_UNINSTALLER_EXPORT_PATH`、`ORCA_WIN_UNINSTALLER_SIGNED_PATH`、`ORCA_MAC_RELEASE`、`ORCA_WIN_HOURLY`、`ORCA_WIN_ADHOC`。
+- 产物：`dist/orca-windows-setup.exe`、`dist/orca-windows-setup.exe.blockmap`、`dist/latest.yml`。
+- 预览隔离：单实例锁按 userData 区分。Windows 在已有 `--user-data-dir` 时不会改写 userData。开发态还要 `ORCA_DEV_USER_DATA_PATH`。`ORCA_BACKGROUND_LAUNCH=1`。不要用 `ORCA_BYPASS_SINGLE_INSTANCE_LOCK`。
+
+## 检测
+
+在仓库根按顺序做。静态检查，不运行这四个脚本。
+
+1. **远端。** `git remote get-url upstream` 失败则 `git remote add upstream https://github.com/stablyai/orca.git`。URL 不一致则停止并报告实际值，不要 `set-url`。
+2. **代理。** `GIT_TERMINAL_PROMPT=0 git ls-remote --heads https://github.com/stablyai/orca.git HEAD`。失败时只读取仓库级 `git config --local --get http.proxy` 与 `https.proxy`；有值才 `--unset` 对应键，然后重试一次。仍失败则停止。不要动 `--global` 或 `--system`。
+3. **四个脚本。** 每个文件存在，首行为对应标记，且含下列记号：
+   - `scripts/release-flow/fetch-and-merge.mjs`：`// orca-flow-sync-ops:fetch-and-merge`，`upstream/main`，`--no-ff`，`--no-commit`
+   - `scripts/release-flow/run-gates.mjs`：`// orca-flow-sync-ops:run-gates`，`pnpm tc:node`，`pnpm tc:web`，`--maxWorkers=2`，`--deny-warnings`
+   - `scripts/release-flow/launch-preview.mjs`：`// orca-flow-sync-ops:launch-preview`，`ORCA_BACKGROUND_LAUNCH`，`--user-data-dir`，`ORCA_DEV_USER_DATA_PATH`
+   - `scripts/release-flow/publish-tag.mjs`：`// orca-flow-sync-ops:publish-tag`，`orchestrator/main`，`flow-`，以及拒绝 `stablyai/orca` 作为 push URL 的判断
+4. **`release-flow.yml`。** 含 `flow-*`、`contents: write`、`build:release`、`ensure:electron-runtime`、`electron-builder`、`--win`、`--publish never`、`ORCA_WINDOWS_SIGNING_PROVIDER`、`unsigned`、`CSC_IDENTITY_AUTO_DISCOVERY`、`orca-windows-setup.exe`。
+5. **`sync-upstream.yml`。** 环境变量 `ORCA_FLOW_SKIP_MAIN_MIRROR=1` 时跳过本项，缺文件不算失败。否则文件须含 `upstream/main`、`--ff-only`、`git push origin main`，且不含 `orchestrator/main`。
+
+1–2 的 git 配置修复不算「部署了仓库文件」。3–5 全部通过时，只输出 `基建已就绪，跳过部署`，然后放行阶段 2。任一必需项缺失或记号不全时，只重写不合格文件，再进入交接。不要改已经通过的文件。
+
+## 脚本契约
+
+四个脚本都是仓库根下的跨平台 `.mjs`：`node:` 内置模块，`spawnSync(git, argv, { shell: false })`，stdio 的 JSON 一行写到 stdout，日志写 stderr。跳过也是退出码 0，失败才是非 0。不要 `shell: true`。
+
+### fetch-and-merge.mjs
+
+工作区不干净则退出 2。`git fetch upstream main`。`upstream/main` 已是 `HEAD` 的祖先时打印 `{"status":"skip","reason":"up-to-date","head":"<sha>","upstream":"<sha>"}`。否则先用 `git log --reverse --format=%H%x09%s HEAD..upstream/main` 收集提交，再 `git merge --no-ff --no-commit upstream/main`。成功打印 `{"status":"merged","head":"<sha>","upstream":"<sha>","commits":[{"sha":"...","subject":"..."}]}`。冲突退出 3，不提交。
+
+### run-gates.mjs
+
+顺序执行，前一步失败即停，不要并行开多组检查：
+
+1. `pnpm tc:node`
+2. `pnpm tc:web`
+3. `pnpm test src/main/runtime/workflow --maxWorkers=2`
+4. 对合并改动的 `ts/tsx/js/jsx/mjs/cjs` 跑 `oxlint --threads=2 --deny-warnings`。命令行过长时按所在目录分批，仍然 `--threads=2`。失败若落在本流程新建路径以外，不要改官方文件，直接退出 1。
+
+通过时 stdout 与 `~/.cache/orca-flow-sync/gates.json` 都写 `{"status":"pass","upstream":"<upstream/main sha>"}`。
+
+### launch-preview.mjs
+
+用户数据目录用 `path.join(homedir(), '.cache', 'orca-flow-preview')`，不要用正在运行的编排台 profile，也不要碰 `%APPDATA%/orca` 或 `orca-dev`。环境变量设置 `ORCA_BACKGROUND_LAUNCH=1` 与 `ORCA_DEV_USER_DATA_PATH=<该目录>`，参数带 `--user-data-dir <该目录>`。`windowsHide: true`，`detached`，`stdio: 'ignore'`，`unref`。二进制优先 `dist/win-unpacked/Orca.exe`；否则在 `out/main/index.js` 存在时启动 `node_modules/electron` 的平台可执行文件，cwd 为仓库根。都没有则打印 `{"status":"no-binary"}` 并退出 1。不要启动 `pnpm dev`，不要激活窗口。成功打印 `{"status":"launched","pid":N,"userData":"...","binary":"..."}` 并写入 `~/.cache/orca-flow-sync/preview.json`。
+
+### publish-tag.mjs
+
+读取上述两个 JSON。任一缺失、`status` 不是通过/已启动，或 `upstream` 不等于当前 `upstream/main`，退出 2。没有进行中的 `--no-commit` 合并也退出 2。
+
+提交合并，说明使用：
+
+```text
+merge(orchestrator): sync upstream/main <shortsha>
+
+<commits，每行一条 subject>
+```
+
+然后 `git push origin orchestrator/main`。标签为 UTC 日期 `flow-YYYYMMDD`，附注与提交说明相同。`git push` 的远端只能是 `origin`，且 `git remote get-url origin` 不得指向 `stablyai/orca`。标签已存在且指向 `HEAD`、远端分支也已是 `HEAD` 时打印 `{"status":"skip","reason":"tag-exists","tag":"flow-YYYYMMDD"}`。标签指向别处则退出 4，不要移动标签。新标签用 `git push origin refs/tags/flow-YYYYMMDD`。成功打印 `{"status":"pushed","branch":"orchestrator/main","tag":"flow-YYYYMMDD","remote":"origin"}`。
+
+## release-flow.yml
+
+监听 `flow-*`。`permissions: contents: write`。`concurrency.group` 为 `release-flow-${{ github.ref }}`，不要取消正在进行的打包。`runs-on: windows-latest`。步骤使用 `actions/checkout@v6`（`ref: ${{ github.ref }}`）、`pnpm/setup@v2`（`install: false`）、`actions/setup-node@v6`（`node-version-file: package.json`，`package-manager-cache: false`）、`pnpm install --frozen-lockfile`、`pnpm run build:release`。打包步用 pwsh，环境变量只取「已核对事实」里的无签名两项，命令是 `ensure:electron-runtime` 成功后再执行 `electron-builder --win --publish never`。发布步设置 `GH_TOKEN: ${{ github.token }}`，`gh release create` 附带三个产物；说明优先用 `git tag -l --format=%(contents) "$GITHUB_REF_NAME"`，为空则用 `git show -s --format=%B HEAD`。不要发布到 `stablyai/orca` 或 `orca-hourly` / `orca-adhoc`。
+
+## sync-upstream.yml
+
+可选。只快进 Fork 的 `main`，不碰 `orchestrator/main`。`workflow_dispatch` 加 cron `17 16 * * *`（UTC，约 Asia/Shanghai 00:17）。`contents: write`，`ubuntu-latest`，`actions/checkout@v6` 的 `ref: main`。`git remote add upstream https://github.com/stablyai/orca.git`，已存在则 `set-url` 到同一地址。`git fetch upstream main`，`git merge --ff-only upstream/main`，`git push origin main`。分叉则失败停下，不要合并提交，不要 push upstream。
+
+## 交接
+
+本节点若写入或修复了任一仓库内基建文件：在仓库根执行 `oxlint --threads=2 --deny-warnings scripts/release-flow`、`oxlint --threads=2 --config config/oxlint-js-plugins.json --deny-warnings scripts/release-flow`、`ast-grep scan --config config/sgconfig.yml --min-severity warning scripts/release-flow`，以及 `oxfmt --threads=2 --write` 覆盖这些 `.mjs` 和新建的 workflow。只暂存这些基建文件，提交说明必须是 `chore(infra): bootstrap release-flow infrastructure`。不要 push。提交后 `git status --porcelain` 必须为空，再输出 `基建已提交，工作区干净，放行阶段 2`。钩子留下脏文件则停止并报告，不要 amend。同一提交失败两次即停。
+
+检测已通过时不要提交，只输出 `基建已就绪，跳过部署`。
