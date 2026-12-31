@@ -32,7 +32,6 @@ const EMPTY_BLUEPRINT_RUNS: WorkflowRunListItem[] = []
 const EMPTY_LIVE_LOGS: Record<string, { chunk: string; attemptSeq?: number }[]> = {}
 
 export function BlueprintWorkspaceStage(): React.JSX.Element {
-  const groups = useWorkflowOrchestratorStore((s) => s.blueprintGroups)
   const blueprints = useWorkflowOrchestratorStore((s) => s.blueprints)
   const draftBlueprint = useWorkflowOrchestratorStore((s) => s.draftBlueprint)
   const selectedBlueprintId = useWorkflowOrchestratorStore((s) => s.selectedBlueprintId)
@@ -61,7 +60,6 @@ export function BlueprintWorkspaceStage(): React.JSX.Element {
   const loadNodeDetail = useWorkflowOrchestratorStore((s) => s.loadNodeDetail)
   const setDrawerTab = useWorkflowOrchestratorStore((s) => s.setBlueprintNodeDrawerTab)
   const renameBlueprint = useWorkflowOrchestratorStore((s) => s.renameBlueprint)
-  const moveBlueprintGroup = useWorkflowOrchestratorStore((s) => s.moveBlueprintGroup)
   const addBlueprintNode = useWorkflowOrchestratorStore((s) => s.addBlueprintNode)
   const addBlueprintStage = useWorkflowOrchestratorStore((s) => s.addBlueprintStage)
   const renameBlueprintStage = useWorkflowOrchestratorStore((s) => s.renameBlueprintStage)
@@ -314,7 +312,6 @@ export function BlueprintWorkspaceStage(): React.JSX.Element {
     >
       <BlueprintWorkspaceHeader
         blueprint={blueprint}
-        groups={groups}
         viewMode={viewMode}
         isDraft={isDraft}
         isEmptyCanvas={isEmptyCanvas}
@@ -324,7 +321,6 @@ export function BlueprintWorkspaceStage(): React.JSX.Element {
         isAiAdjusting={isAiAdjusting}
         activePreview={activePreview}
         onRenameBlueprint={(name) => void renameBlueprint(blueprint.blueprintId, name)}
-        onMoveGroup={(groupId) => void moveBlueprintGroup(blueprint.blueprintId, groupId)}
         onEnterLiveRun={(runId) => void selectBlueprintRun(blueprint.blueprintId, runId)}
         onBackToEdit={() => {
           closeNodeDrawer()

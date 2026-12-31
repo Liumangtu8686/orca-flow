@@ -7,12 +7,10 @@ import {
   type SessionPhase,
   type SessionTurnRef
 } from '../../../../../shared/workflow/session-model'
-import {
-  UNGROUPED_BLUEPRINT_GROUP_ID,
-  type WorkflowBlueprint,
-  type WorkflowBlueprintGroup,
-  type WorkflowRunListItem,
-  type WorkflowRunSnapshot
+import type {
+  WorkflowBlueprint,
+  WorkflowRunListItem,
+  WorkflowRunSnapshot
 } from '../../../../../shared/workflow/workflow-types'
 import type { BlueprintAiPreview, BlueprintAutoSaveStatus } from '../store/orchestrator-types'
 import type { BlueprintCanvasViewMode } from '../utils/blueprint-canvas-layout'
@@ -38,7 +36,6 @@ function liveEntryLabel(item: WorkflowRunListItem): string {
 
 type BlueprintWorkspaceHeaderProps = {
   blueprint: WorkflowBlueprint
-  groups: WorkflowBlueprintGroup[]
   viewMode: BlueprintCanvasViewMode
   isDraft: boolean
   isEmptyCanvas: boolean
@@ -48,7 +45,6 @@ type BlueprintWorkspaceHeaderProps = {
   isAiAdjusting: boolean
   activePreview: BlueprintAiPreview | null
   onRenameBlueprint: (name: string) => void
-  onMoveGroup: (groupId: string) => void
   onEnterLiveRun: (runId: string) => void
   onBackToEdit: () => void
   onSelectTurn: (runId: string) => void
@@ -63,7 +59,6 @@ type BlueprintWorkspaceHeaderProps = {
 
 export function BlueprintWorkspaceHeader({
   blueprint,
-  groups,
   viewMode,
   isDraft,
   isEmptyCanvas,
@@ -73,7 +68,6 @@ export function BlueprintWorkspaceHeader({
   isAiAdjusting,
   activePreview,
   onRenameBlueprint,
-  onMoveGroup,
   onEnterLiveRun,
   onBackToEdit,
   onSelectTurn,
@@ -95,10 +89,6 @@ export function BlueprintWorkspaceHeader({
       setAdjustPopoverOpen(false)
     }
   }, [overlayDismissNonce])
-
-  const currentGroupValue = groups.some((g) => g.groupId === blueprint.groupId)
-    ? blueprint.groupId
-    : UNGROUPED_BLUEPRINT_GROUP_ID
 
   const commitTitleRename = (): void => {
     const trimmed = titleDraft.trim()
@@ -150,23 +140,6 @@ export function BlueprintWorkspaceHeader({
             {blueprint.name}
           </button>
         )}
-
-        {viewMode === 'edit' ? (
-          <select
-            aria-label="所属分组"
-            data-testid="blueprint-group-select"
-            value={currentGroupValue}
-            onChange={(e) => onMoveGroup(e.target.value)}
-            className="h-7 max-w-[140px] rounded-md border border-white/[0.08] bg-[#141416] px-2 text-[11.5px] text-[#A1A1AA] transition-colors hover:border-white/[0.16] hover:text-[#F4F4F5] focus:border-[#10B981]/60 focus:outline-none"
-          >
-            <option value={UNGROUPED_BLUEPRINT_GROUP_ID}>未分组</option>
-            {groups.map((g) => (
-              <option key={g.groupId} value={g.groupId}>
-                {g.name}
-              </option>
-            ))}
-          </select>
-        ) : null}
 
         {viewMode === 'edit' && !isDraft && autoSaveStatus !== 'idle' ? (
           <span

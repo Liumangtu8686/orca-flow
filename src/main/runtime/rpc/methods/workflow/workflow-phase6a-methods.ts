@@ -63,7 +63,9 @@ export const WORKFLOW_PHASE6A_METHODS = [
     name: 'workflow.blueprint.get',
     params: WorkflowBlueprintGetParams,
     handler: async ({ blueprintId }, { runtime }) =>
-      (await runtime.parts.workflow.getWorkflowControl()).blueprints.getBlueprintResolved(blueprintId)
+      (await runtime.parts.workflow.getWorkflowControl()).blueprints.getBlueprintResolved(
+        blueprintId
+      )
   }),
   defineMethod({
     ...access,
@@ -108,7 +110,10 @@ export const WORKFLOW_PHASE6A_METHODS = [
     name: 'workflow.blueprint.listRuns',
     params: WorkflowBlueprintListRunsParams,
     handler: async (params, { runtime }) =>
-      (await runtime.parts.workflow.getWorkflowControl()).listRuns({ ...params, scope: 'blueprint' })
+      (await runtime.parts.workflow.getWorkflowControl()).listRuns({
+        ...params,
+        scope: 'blueprint'
+      })
   }),
   defineMethod({
     ...access,

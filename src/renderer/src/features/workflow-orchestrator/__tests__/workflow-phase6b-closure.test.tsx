@@ -410,10 +410,12 @@ describe('Phase 6B closure fixes', () => {
     fireEvent.click(screen.getByTestId('blueprint-menu-move-bp_move'))
     fireEvent.click(screen.getByTestId('blueprint-move-group-bp_move-group_dev'))
     await waitFor(() => {
-      expect((screen.getByTestId('blueprint-group-select') as HTMLSelectElement).value).toBe(
-        'group_dev'
-      )
+      const moved = useWorkflowOrchestratorStore
+        .getState()
+        .blueprints.find((item) => item.blueprintId === 'bp_move')
+      expect(moved?.groupId).toBe('group_dev')
     })
+    expect(screen.queryByTestId('blueprint-group-select')).toBeNull()
     expect(screen.getByTestId('blueprint-group-drop-group_dev').textContent).toContain('(2)')
 
     fireEvent.dragStart(screen.getByTestId('blueprint-item-bp_keep'))
