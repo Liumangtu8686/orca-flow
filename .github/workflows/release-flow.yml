@@ -35,6 +35,9 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
+      - name: Install mobile dependencies
+        uses: ./.github/actions/install-mobile-dependencies
+
       - name: Package unsigned Windows
         shell: pwsh
         env:
@@ -87,6 +90,9 @@ jobs:
 
       - name: Install
         run: pnpm install --frozen-lockfile --cpu=current,${{ matrix.arch }}
+
+      - name: Install mobile dependencies
+        uses: ./.github/actions/install-mobile-dependencies
 
       - name: Package unsigned macOS
         env:
