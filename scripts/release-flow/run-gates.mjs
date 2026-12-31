@@ -1,15 +1,26 @@
 // orca-flow-sync-ops:run-gates
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 
+process.chdir(path.resolve(import.meta.dirname, '..', '..'))
+
+const SUBPROCESS_MAX_BUFFER = 32 * 1024 * 1024
 const sourceExts = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'])
 
 function spawnCommand(command, args) {
-  const result = spawnSync(command, args, { shell: false, encoding: 'utf8' })
+  const result = spawnSync(command, args, {
+    shell: false,
+    encoding: 'utf8',
+    maxBuffer: SUBPROCESS_MAX_BUFFER
+  })
   if (result.error?.code === 'ENOENT' && command === 'pnpm') {
-    return spawnSync('pnpm.cmd', args, { shell: false, encoding: 'utf8' })
+    return spawnSync('pnpm.cmd', args, {
+      shell: false,
+      encoding: 'utf8',
+      maxBuffer: SUBPROCESS_MAX_BUFFER
+    })
   }
   return result
 }
@@ -35,7 +46,11 @@ function runLine(line, extraArgs = []) {
 }
 
 function gitLines(args) {
-  const result = spawnSync('git', args, { shell: false, encoding: 'utf8' })
+  const result = spawnSync('git', args, {
+    shell: false,
+    encoding: 'utf8',
+    maxBuffer: SUBPROCESS_MAX_BUFFER
+  })
   if (result.error || result.status !== 0) {
     if (result.stderr) {
       process.stderr.write(result.stderr)
@@ -96,7 +111,19 @@ function lint(files) {
 }
 
 const modulesManifest = 'node_modules/.modules.yaml'
-if (!existsSync(modulesManifest) && runLine('pnpm install --frozen-lockfile') !== 0) {
+const lockfile = 'pnpm-lock.yaml'
+
+function needsDependencyInstall() {
+  if (!existsSync(modulesManifest)) {
+    return true
+  }
+  if (!existsSync(lockfile)) {
+    return false
+  }
+  return statSync(lockfile).mtimeMs > statSync(modulesManifest).mtimeMs
+}
+
+if (needsDependencyInstall() && runLine('pnpm install --frozen-lockfile') !== 0) {
   process.exit(1)
 }
 
@@ -112,9 +139,8 @@ for (const gate of gates) {
 }
 
 const changed = new Set([
-  ...gitLines(['diff', '--name-only', 'HEAD']),
-  ...gitLines(['diff', '--name-only', '--cached']),
-  ...gitLines(['ls-files', '--others', '--exclude-standard'])
+  ...gitLines(['diff', '--name-only', 'upstream/main', '--', 'scripts/release-flow']),
+  ...gitLines(['ls-files', '--others', '--exclude-standard', '--', 'scripts/release-flow'])
 ])
 lint([...changed].filter((file) => sourceExts.has(path.extname(file))))
 

@@ -4,8 +4,23 @@ import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 
-function git(args, input) {
-  return spawnSync('git', args, { shell: false, encoding: 'utf8', input })
+process.chdir(path.resolve(import.meta.dirname, '..', '..'))
+
+function log(message) {
+  process.stderr.write(`[publish-tag] ${message}\n`)
+}
+
+const GIT_TIMEOUT_MS = 10 * 60 * 1000
+
+function git(args, input, extraEnv = {}) {
+  return spawnSync('git', args, {
+    shell: false,
+    encoding: 'utf8',
+    input,
+    maxBuffer: 32 * 1024 * 1024,
+    timeout: GIT_TIMEOUT_MS,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...extraEnv }
+  })
 }
 
 function fail(code, result) {
@@ -21,8 +36,8 @@ function fail(code, result) {
   process.exit(code)
 }
 
-function gitOk(args, input) {
-  const result = git(args, input)
+function gitOk(args, input, extraEnv = {}) {
+  const result = git(args, input, extraEnv)
   if (result.error || result.status !== 0) {
     fail(result.status || 1, result)
   }
@@ -88,11 +103,11 @@ function upstreamIsAncestor() {
 
 function mergeMessage() {
   const short = gitOk(['rev-parse', '--short', 'upstream/main'])
-  const log = git(['log', '--reverse', '--format=%s', 'HEAD..MERGE_HEAD'])
-  if (log.error || log.status !== 0) {
-    fail(log.status || 1, log)
+  const subjectsResult = git(['log', '--reverse', '--format=%s', 'HEAD..MERGE_HEAD'])
+  if (subjectsResult.error || subjectsResult.status !== 0) {
+    fail(subjectsResult.status || 1, subjectsResult)
   }
-  const subjects = log.stdout.split(/\r?\n/).filter(Boolean)
+  const subjects = subjectsResult.stdout.split(/\r?\n/).filter(Boolean)
   return `merge(orchestrator): sync upstream/main ${short}\n\n${subjects.join('\n')}\n`
 }
 
@@ -120,6 +135,7 @@ if (gates.status !== 'pass' || preview.status !== 'launched' || gates.upstream !
   process.stderr.write('gates or preview do not match upstream/main\n')
   process.exit(2)
 }
+log(`gates and preview ok for upstream ${upstream}`)
 
 const origin = gitOk(['remote', 'get-url', 'origin'])
 if (rejectsStablyOrcaPushUrl(origin)) {
@@ -135,7 +151,8 @@ if (hasMergeHead()) {
     process.exit(3)
   }
   message = mergeMessage()
-  const committed = git(['commit', '-F', '-'], message)
+  log('committing merge (HUSKY=0 skips lint-staged on the upstream merge set)')
+  const committed = git(['commit', '-F', '-'], message, { HUSKY: '0' })
   if (committed.error || committed.status !== 0) {
     fail(committed.status || 1, committed)
   }
@@ -143,6 +160,7 @@ if (hasMergeHead()) {
   process.stderr.write('upstream/main is not merged or the worktree is dirty\n')
   process.exit(2)
 } else {
+  log('merge commit already present, skipping git commit')
   message = `${gitOk(['log', '-1', '--format=%B'])}\n`
 }
 
@@ -157,6 +175,7 @@ if (localTag.status === 0) {
     process.stderr.write(`${tag} already points at another commit\n`)
     process.exit(4)
   }
+  log(`tag ${tag} already points at ${head}, checking remote state`)
   const remoteBranch = remoteCommit('refs/heads/orchestrator/main')
   const remoteTag = remoteCommit(`refs/tags/${tag}^{}`)
   if (remoteBranch === head && remoteTag === head) {
@@ -165,18 +184,21 @@ if (localTag.status === 0) {
   }
 }
 
+log(`pushing origin/orchestrator/main at ${head}`)
 const pushedBranch = git(['push', 'origin', 'orchestrator/main'])
 if (pushedBranch.error || pushedBranch.status !== 0) {
   fail(pushedBranch.status || 1, pushedBranch)
 }
 
 if (localTag.status !== 0) {
+  log(`creating tag ${tag}`)
   const created = git(['tag', '-a', tag, '-F', '-'], message)
   if (created.error || created.status !== 0) {
     fail(created.status || 1, created)
   }
 }
 
+log(`pushing tag ${tag}`)
 const pushedTag = git(['push', 'origin', `refs/tags/${tag}`])
 if (pushedTag.error || pushedTag.status !== 0) {
   fail(pushedTag.status || 1, pushedTag)

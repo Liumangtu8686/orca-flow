@@ -1,8 +1,15 @@
 // orca-flow-sync-ops:fetch-and-merge
 import { spawnSync } from 'node:child_process'
+import path from 'node:path'
+
+process.chdir(path.resolve(import.meta.dirname, '..', '..'))
 
 function git(args) {
-  return spawnSync('git', args, { shell: false, encoding: 'utf8' })
+  return spawnSync('git', args, {
+    shell: false,
+    encoding: 'utf8',
+    maxBuffer: 32 * 1024 * 1024
+  })
 }
 
 function fail(code, result) {
@@ -95,7 +102,15 @@ if (hasMergeHead()) {
   const conflicts = unmergedFiles()
   if (conflicts.length > 0) {
     process.stderr.write(`unresolved conflicts:\n${conflicts.join('\n')}\n`)
-    process.exit(3)
+    emit({
+      status: 'conflict',
+      head,
+      upstream,
+      commits: collectCommits(),
+      conflicts,
+      resumed: true
+    })
+    process.exit(0)
   }
   emit({ status: 'merged', head, upstream, commits: collectCommits(), resumed: true })
   process.exit(0)
@@ -117,7 +132,15 @@ if (merged.error || merged.status !== 0) {
   const conflicts = unmergedFiles()
   const text = `${merged.stdout || ''}\n${merged.stderr || ''}`
   if (conflicts.length > 0 || text.includes('CONFLICT')) {
-    fail(3, merged)
+    process.stderr.write(text)
+    emit({
+      status: 'conflict',
+      head: requireGit(['rev-parse', 'HEAD']),
+      upstream,
+      commits,
+      conflicts
+    })
+    process.exit(0)
   }
   fail(merged.status || 1, merged)
 }
