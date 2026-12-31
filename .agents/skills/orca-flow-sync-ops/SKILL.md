@@ -61,9 +61,9 @@ description: 上游同步发布工作流的第 1 节点。幂等检测 upstream�
    - `scripts/release-flow/fetch-and-merge.mjs`：`// orca-flow-sync-ops:fetch-and-merge`，`upstream/main`，`--no-ff`，`--no-commit`
    - `scripts/release-flow/run-gates.mjs`：`// orca-flow-sync-ops:run-gates`，`node_modules/.modules.yaml`，`pnpm install --frozen-lockfile`，`pnpm tc:node`，`pnpm tc:web`，`--maxWorkers=2`，`--deny-warnings`
    - `scripts/release-flow/launch-preview.mjs`：`// orca-flow-sync-ops:launch-preview`，`--user-data-dir`，`ORCA_DEV_USER_DATA_PATH`，`out/main/index.js`，`build:electron-vite`
-   - `scripts/release-flow/publish-tag.mjs`：`// orca-flow-sync-ops:publish-tag`，`orchestrator/main`，`flow-`，以及拒绝 `stablyai/orca` 作为 push URL 的判断
+   - `scripts/release-flow/publish-tag.mjs`：`// orca-flow-sync-ops:publish-tag`，`HEAD:refs/heads/orchestrator/main`，`flow-`，`ls-remote`，以及拒绝 `stablyai/orca` 作为 push URL 的判断
    - `scripts/release-flow/preflight-env.mjs`：`// orca-flow-sync-ops:preflight-env`，`ORCA_RUN_BOARD_PATH`，`ORCA_WF_RUN_ID`，`blueprint_state_json`，`git push --dry-run`，`CLI_SPECS`（映射内置 `cliId` 到命令，不写死单个 AI 模型）
-4. **`release-flow.yml`。** 含 `flow-*`、`build-windows`、`build-macos`、`publish-release`、`needs:`、`contents: write`、`macos-15`、`macos-15-intel`、`install-mobile-dependencies`、`build:release`、`ensure:electron-runtime`、`pinned-node-downloads.mjs`、`electron-builder`、`--win`、`--mac`、`dmg`、`zip`、`--publish never`、`ORCA_WINDOWS_SIGNING_PROVIDER`、`unsigned`、`CSC_IDENTITY_AUTO_DISCOVERY`、`CSC_NAME`、`orca-windows-setup.exe`、`orca-macos-`、`xattr -cr`。
+4. **`release-flow.yml`。** 含 `flow-*`、`build-windows`、`build-macos`、`publish-release`、`needs:`、`contents: write`、`macos-15-intel`、`include_macos_arm64`、`install-mobile-dependencies`、`build:release`、`ensure:electron-runtime`、`pinned-node-downloads.mjs`、`electron-builder`、`--win`、`--mac`、`dmg`、`zip`、`--publish never`、`ORCA_WINDOWS_SIGNING_PROVIDER`、`unsigned`、`CSC_IDENTITY_AUTO_DISCOVERY`、`CSC_NAME`、`orca-windows-setup.exe`、`orca-macos-`、`gh release view`、`--clobber`、`Rosetta 2`、`xattr -cr`。
 5. **`sync-upstream.yml`。** 环境变量 `ORCA_FLOW_SKIP_MAIN_MIRROR=1` 时跳过本项，缺文件不算失败。否则文件须含 `upstream/main`、`--ff-only`、`git push origin main`，且不含 `orchestrator/main`。
 
 0–2 的冷启动依赖安装与 git 配置修复不算「部署了仓库文件」。环境预检通过且 3–5 全部通过时，只输出 `基建已就绪，跳过部署`，然后放行阶段 2。环境预检失败则直接停止并报告，不允许「已就绪」放行。任一必需脚本或配置缺失、记号不全时，只重写不合格文件，再进入交接。不要改已经通过的文件。
@@ -128,21 +128,21 @@ merge(orchestrator): sync upstream/main <shortsha>
 - 若无 `MERGE_HEAD` 但 `upstream/main` 已是 `HEAD` 的祖先且工作区干净（说明上次重跑前合并提交已成功落盘）：自动跳过 `git commit`，继续执行第 2 步；
 - 若既无 `MERGE_HEAD` 又未合并 `upstream/main`，或工作区仍有非预期脏文件，退出 2。
 
-2. 执行 `git push origin orchestrator/main`。
-3. 检查本地 tag `flow-YYYYMMDD`（UTC 日期）：
-   - 若 tag 不存在：创建附注 tag（说明与合并提交说明相同）并执行 `git push origin refs/tags/flow-YYYYMMDD`；
-   - 若 tag 已存在且 `git rev-parse refs/tags/flow-YYYYMMDD^{commit}` 等于 `HEAD`：跳过创建，直接幂等执行 `git push origin refs/tags/flow-YYYYMMDD`（若远端分支与远端 tag 均已指向 `HEAD`，可返回 `{"status":"skip","reason":"tag-exists","tag":"flow-YYYYMMDD"}` 退出 0）；
-   - 若 tag 已存在但指向其他提交：退出 4，严禁强删或移动已有 tag。
+2. 执行 `git push origin HEAD:refs/heads/orchestrator/main`（兼容 detached HEAD）。
+3. 同时查询本地与远端同日 tag（`git for-each-ref` 与 `git ls-remote --tags origin "refs/tags/flow-YYYYMMDD*"`，UTC 日期）：
+   - 若已有同日 tag 指向当前 `HEAD`（含远端分支与远端 tag 均已指向 `HEAD` 时直接返回 `{"status":"skip","reason":"tag-exists","tag":"<tag>"}` 退出 0）：幂等复用该 tag，补推缺失的远端分支或 tag；
+   - 若 `flow-YYYYMMDD` 已被其他提交占用（本地或远端任一侧存在）：自动递增尝试 `flow-YYYYMMDD.1`、`flow-YYYYMMDD.2`……取首个未占用的标签名，不再因同日多次发版冲突 `exit 4`，严禁强删或移动已有 tag；
+   - 创建附注 tag（说明与合并提交说明相同）并执行 `git push origin refs/tags/<tag>`。
 
-成功打印 `{"status":"pushed","branch":"orchestrator/main","tag":"flow-YYYYMMDD","remote":"origin"}`。
+成功打印 `{"status":"pushed","branch":"orchestrator/main","tag":"<tag>","remote":"origin"}`。
 
 ## release-flow.yml
 
-监听 `flow-*`。`concurrency.group` 为 `release-flow-${{ github.ref }}`，不要取消正在进行的打包。三个 job 并行打包，再汇总到同一个 Release。checkout / pnpm / node 的 Action 版本、构建命令、runner、安装参数和无签名变量都用「已核对事实」，`ref: ${{ github.ref }}`。保持这三个 job，不要打开官方签名开关。
+监听 `flow-*`，并提供 `workflow_dispatch`（可选 `tag` 与默认 `false` 的 `include_macos_arm64` 开关）。`concurrency.group` 为 `release-flow-${{ inputs.tag || github.ref }}`，不要取消正在进行的打包。并行打包后再汇总到同一个 Release。checkout / pnpm / node 的 Action 版本、构建命令、runner、安装参数和无签名变量都用「已核对事实」，保持无签名，不要打开官方签名开关。
 
 - `build-windows`：`runs-on: windows-latest`。Windows 安装命令和三步打包。**必须在 Package 之前执行 `uses: ./.github/actions/install-mobile-dependencies`**：根 `pnpm install --frozen-lockfile` 按根 `pnpm-workspace.yaml` 排除了独立的 `mobile/` 工作区与锁文件，而 `pnpm run build:release` 末尾的 `build:mobile-web` 需要 `mobile/node_modules`，缺失会以 `[build-mobile-web-app-bundle] mobile/ dependencies are not installed` 失败。打包步用 pwsh。`actions/upload-artifact@v7` 的名字为 `release-windows`，路径是事实中的三个 Windows 产物。本 job 不创建 Release。
-- `build-macos`：矩阵两行，`fail-fast: false`。`arm64` 的 runner 是 `macos-15`，`x64` 的 runner 是 `macos-15-intel`。用事实中的 macOS 安装命令和三步，`<arch>` 换成 `${{ matrix.arch }}`。**同样必须在 Package 之前执行 `uses: ./.github/actions/install-mobile-dependencies`**（原因同 `build-windows`）。环境只放 macOS 无签名变量。`actions/upload-artifact@v7` 的名字为 `release-macos-${{ matrix.arch }}`，路径是该架构的 `dist/orca-macos-${{ matrix.arch }}.dmg` 和 `dist/Orca-*-mac.zip`。本 job 不创建 Release。
-- `publish-release`：`needs: [build-windows, build-macos]`，`runs-on: ubuntu-24.04`，`permissions: contents: write`。`actions/download-artifact@v8` 下载到 `artifacts/`。`GH_TOKEN: ${{ github.token }}`。说明先取 `git tag -l --format=%(contents) "$GITHUB_REF_NAME"`，为空则用 `git show -s --format=%B HEAD`（上游提交摘要），然后固定追加一行 `macOS 首次打开前在终端执行：xattr -cr /Applications/Orca.app`。`gh release create` 一次上传 Windows 与 macOS 产物。不要发布到 `stablyai/orca` 或 `orca-hourly` / `orca-adhoc`。
+- `build-macos`：默认仅构建 `x64`（`macos-15-intel`），通过 `workflow_dispatch` 的 `include_macos_arm64`（默认 `false`）保留 `arm64`（`macos-15`）按需开启能力，`fail-fast: false`。用事实中的 macOS 安装命令和三步，`<arch>` 换成 `${{ matrix.arch }}`。**同样必须在 Package 之前执行 `uses: ./.github/actions/install-mobile-dependencies`**（原因同 `build-windows`）。环境只放 macOS 无签名变量。`actions/upload-artifact@v7` 的名字为 `release-macos-${{ matrix.arch }}`，路径是该架构的 `dist/orca-macos-${{ matrix.arch }}.dmg` 和 `dist/Orca-*-mac.zip`。本 job 不创建 Release。
+- `publish-release`：`needs: [build-windows, build-macos]`，`runs-on: ubuntu-24.04`，`permissions: contents: write`。`actions/download-artifact@v8` 下载到 `artifacts/`（仅收集本次实际产出的产物，不强依赖 arm64）。`GH_TOKEN: ${{ github.token }}`。说明先取 `git tag -l --format=%(contents) "$TAG"`，为空则用 `git show -s --format=%B HEAD`（上游提交摘要），然后固定追加两行：`Apple Silicon (M 系列) 芯片请下载 x64 版本并通过 Rosetta 2 运行` 与 `macOS 首次打开前在终端执行：xattr -cr /Applications/Orca.app`。发布步骤完全幂等：先 `gh release view "$TAG" >/dev/null 2>&1`，不存在才 `gh release create "$TAG" --title "$TAG" --notes-file release-notes.txt`，随后统一用 `gh release upload "$TAG" "${files[@]}" --clobber` 上传资产。不要发布到 `stablyai/orca` 或 `orca-hourly` / `orca-adhoc`。
 
 ## sync-upstream.yml
 

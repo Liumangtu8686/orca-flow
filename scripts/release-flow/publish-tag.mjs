@@ -128,6 +128,96 @@ function remoteCommit(ref) {
   return line ? line.split('\t')[0] : ''
 }
 
+function isSameDayTag(name, baseTag) {
+  if (name === baseTag) {
+    return true
+  }
+  if (!name.startsWith(`${baseTag}.`)) {
+    return false
+  }
+  return /^\d+$/.test(name.slice(baseTag.length + 1))
+}
+
+function listLocalDayTags(baseTag) {
+  const result = git([
+    'for-each-ref',
+    '--format=%(refname:short)\t%(*objectname)\t%(objectname)',
+    `refs/tags/${baseTag}*`
+  ])
+  if (result.error || result.status !== 0) {
+    fail(result.status || 1, result)
+  }
+  const map = new Map()
+  for (const line of result.stdout.split(/\r?\n/).filter(Boolean)) {
+    const [name, peeled, obj] = line.split('\t')
+    if (name && isSameDayTag(name, baseTag)) {
+      map.set(name, peeled || obj || '')
+    }
+  }
+  return map
+}
+
+function listRemoteDayTags(baseTag) {
+  const result = git(['ls-remote', '--tags', 'origin', `refs/tags/${baseTag}*`])
+  if (result.error || result.status !== 0) {
+    fail(result.status || 1, result)
+  }
+  const direct = new Map()
+  const peeled = new Map()
+  for (const line of result.stdout.split(/\r?\n/).filter(Boolean)) {
+    const [sha, ref] = line.split('\t')
+    if (!sha || !ref?.startsWith('refs/tags/')) {
+      continue
+    }
+    const rawName = ref.slice('refs/tags/'.length)
+    if (rawName.endsWith('^{}')) {
+      const name = rawName.slice(0, -3)
+      if (isSameDayTag(name, baseTag)) {
+        peeled.set(name, sha)
+      }
+    } else if (isSameDayTag(rawName, baseTag)) {
+      direct.set(rawName, sha)
+    }
+  }
+  const map = new Map()
+  for (const [name, sha] of direct) {
+    map.set(name, peeled.get(name) || sha)
+  }
+  for (const [name, sha] of peeled) {
+    if (!map.has(name)) {
+      map.set(name, sha)
+    }
+  }
+  return map
+}
+
+function resolveDayTag(baseTag, head) {
+  const localTags = listLocalDayTags(baseTag)
+  const remoteTags = listRemoteDayTags(baseTag)
+  const allNames = [...new Set([...localTags.keys(), ...remoteTags.keys()])]
+
+  for (const name of allNames) {
+    const localSha = localTags.get(name) || ''
+    const remoteSha = remoteTags.get(name) || ''
+    if (remoteSha === head && (!localSha || localSha === head)) {
+      return { tag: name, hasLocalTag: localSha === head, hasRemoteTag: true }
+    }
+    if (localSha === head && !remoteSha) {
+      return { tag: name, hasLocalTag: true, hasRemoteTag: false }
+    }
+  }
+
+  const existing = new Set(allNames)
+  if (!existing.has(baseTag)) {
+    return { tag: baseTag, hasLocalTag: false, hasRemoteTag: false }
+  }
+  let suffix = 1
+  while (existing.has(`${baseTag}.${suffix}`)) {
+    suffix += 1
+  }
+  return { tag: `${baseTag}.${suffix}`, hasLocalTag: false, hasRemoteTag: false }
+}
+
 const gates = readJson('gates.json')
 const preview = readJson('preview.json')
 const upstream = gitOk(['rev-parse', 'upstream/main'])
@@ -165,32 +255,24 @@ if (hasMergeHead()) {
 }
 
 const head = gitOk(['rev-parse', 'HEAD'])
-const tag = utcTag()
-const localTag = git(['rev-parse', '-q', '--verify', `refs/tags/${tag}^{commit}`])
-if (localTag.error) {
-  fail(1, localTag)
-}
-if (localTag.status === 0) {
-  if (localTag.stdout.trim() !== head) {
-    process.stderr.write(`${tag} already points at another commit\n`)
-    process.exit(4)
-  }
-  log(`tag ${tag} already points at ${head}, checking remote state`)
+const baseTag = utcTag()
+const { tag, hasLocalTag, hasRemoteTag } = resolveDayTag(baseTag, head)
+if (hasRemoteTag) {
+  log(`tag ${tag} already points at ${head} on origin, checking remote branch`)
   const remoteBranch = remoteCommit('refs/heads/orchestrator/main')
-  const remoteTag = remoteCommit(`refs/tags/${tag}^{}`)
-  if (remoteBranch === head && remoteTag === head) {
+  if (remoteBranch === head) {
     emit({ status: 'skip', reason: 'tag-exists', tag })
     process.exit(0)
   }
 }
 
-log(`pushing origin/orchestrator/main at ${head}`)
-const pushedBranch = git(['push', 'origin', 'orchestrator/main'])
+log(`pushing HEAD to origin/orchestrator/main at ${head}`)
+const pushedBranch = git(['push', 'origin', 'HEAD:refs/heads/orchestrator/main'])
 if (pushedBranch.error || pushedBranch.status !== 0) {
   fail(pushedBranch.status || 1, pushedBranch)
 }
 
-if (localTag.status !== 0) {
+if (!hasLocalTag) {
   log(`creating tag ${tag}`)
   const created = git(['tag', '-a', tag, '-F', '-'], message)
   if (created.error || created.status !== 0) {
@@ -198,10 +280,12 @@ if (localTag.status !== 0) {
   }
 }
 
-log(`pushing tag ${tag}`)
-const pushedTag = git(['push', 'origin', `refs/tags/${tag}`])
-if (pushedTag.error || pushedTag.status !== 0) {
-  fail(pushedTag.status || 1, pushedTag)
+if (!hasRemoteTag) {
+  log(`pushing tag ${tag}`)
+  const pushedTag = git(['push', 'origin', `refs/tags/${tag}`])
+  if (pushedTag.error || pushedTag.status !== 0) {
+    fail(pushedTag.status || 1, pushedTag)
+  }
 }
 
 emit({ status: 'pushed', branch: 'orchestrator/main', tag, remote: 'origin' })

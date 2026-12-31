@@ -4,9 +4,20 @@ on:
   push:
     tags:
       - 'flow-*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing flow-* tag to build and publish (defaults to current ref)'
+        required: false
+        type: string
+      include_macos_arm64:
+        description: 'Also build macOS arm64 (macos-15); disabled by default'
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
-  group: release-flow-${{ github.ref }}
+  group: release-flow-${{ inputs.tag || github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -19,7 +30,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || github.ref }}
 
       - name: Setup pnpm
         uses: pnpm/setup@v2
@@ -64,18 +75,16 @@ jobs:
   build-macos:
     strategy:
       fail-fast: false
+      # Default builds x64 (macos-15-intel) only; set workflow_dispatch input
+      # include_macos_arm64=true to also include arm64 (macos-15).
       matrix:
-        include:
-          - arch: arm64
-            runner: macos-15
-          - arch: x64
-            runner: macos-15-intel
+        include: ${{ fromJSON(inputs.include_macos_arm64 && '[{"arch":"x64","runner":"macos-15-intel"},{"arch":"arm64","runner":"macos-15"}]' || '[{"arch":"x64","runner":"macos-15-intel"}]') }}
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || github.ref }}
 
       - name: Setup pnpm
         uses: pnpm/setup@v2
@@ -123,7 +132,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || github.ref }}
           fetch-depth: 0
 
       - name: Download artifacts
@@ -134,13 +143,17 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
-          notes="$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")"
+          notes="$(git tag -l --format='%(contents)' "$TAG")"
           if [ -z "$notes" ]; then
             notes="$(git show -s --format=%B HEAD)"
           fi
-          printf '%s\n%s\n' "$notes" 'macOS 首次打开前在终端执行：xattr -cr /Applications/Orca.app' > release-notes.txt
+          printf '%s\n%s\n%s\n' \
+            "$notes" \
+            'Apple Silicon (M 系列) 芯片请下载 x64 版本并通过 Rosetta 2 运行' \
+            'macOS 首次打开前在终端执行：xattr -cr /Applications/Orca.app' > release-notes.txt
           files=()
           while IFS= read -r -d '' file; do
             files+=("$file")
@@ -149,4 +162,7 @@ jobs:
             echo "no release artifacts" >&2
             exit 1
           fi
-          gh release create "$GITHUB_REF_NAME" "${files[@]}" --title "$GITHUB_REF_NAME" --notes-file release-notes.txt
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "$TAG" --notes-file release-notes.txt
+          fi
+          gh release upload "$TAG" "${files[@]}" --clobber
