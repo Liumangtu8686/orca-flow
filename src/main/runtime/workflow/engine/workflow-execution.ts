@@ -10,6 +10,8 @@ import type { ActiveExecutionEntry, WorkflowEngine } from './workflow-engine'
 import { findNodeSpec } from './workflow-graph-helpers'
 import { prepareNodeWorkspaceAndPrompt, type PreparedNodeLaunch } from './workflow-launch-prep'
 import { settleExecutionExit, settleLaunchFailure } from './workflow-settlement'
+import { resolveTrackNativeSessionId, shouldPersistTrackSession } from './workflow-track-session'
+import { isSameDirectoryPath } from '../sandbox/workspace-track'
 
 type LaunchContext = {
   engine: WorkflowEngine
@@ -101,12 +103,17 @@ export async function executeWorkflowLaunch(
       await cleanupUnstartedWorkspace(context, prep)
       return
     }
-    const handle = await spawnPreparedExecution(context, prep, mcp, hardDeadlineMs)
+    const { handle, usedSessionResume } = await spawnPreparedExecution(
+      context,
+      prep,
+      mcp,
+      hardDeadlineMs
+    )
     if (!executionStillOwned(context)) {
       await terminateRevokedExecution(context, handle)
       return
     }
-    await awaitExecutionSettlement(context, prep, handle)
+    await awaitExecutionSettlement(context, prep, mcp, hardDeadlineMs, handle, usedSessionResume)
   } catch (error) {
     await settleLaunchFailure(engine, run.runId, node.nodeId, context.executionId, op, error)
   } finally {
@@ -133,7 +140,11 @@ async function cleanupUnstartedWorkspace(
   { engine, run, node, spec, isResumeSubTurn }: LaunchContext,
   prep: PreparedNodeLaunch
 ): Promise<void> {
-  if (isResumeSubTurn || !prep.worktreePath) {
+  if (
+    isResumeSubTurn ||
+    !prep.worktreePath ||
+    isSameDirectoryPath(prep.worktreePath, run.repoPath)
+  ) {
     return
   }
   await engine.sandbox.teardownWorktreeSafely({
@@ -151,8 +162,12 @@ async function spawnPreparedExecution(
   context: LaunchContext,
   prep: PreparedNodeLaunch,
   mcp: NodeMcpLaunchContext,
-  hardDeadlineMs: number
-): Promise<CliExecutionHandle> {
+  hardDeadlineMs: number,
+  forceFreshSession = false
+): Promise<{
+  handle: CliExecutionHandle
+  usedSessionResume: boolean
+}> {
   const { engine, run, node, spec, executionId, isResumeSubTurn } = context
   const readonlyDirs: string[] = []
   const grantExtraDirs = spec.cliId !== 'grok' && Boolean(run.repoPath)
@@ -175,7 +190,25 @@ async function spawnPreparedExecution(
         }
       : {})
   }
-  return engine.adapters.spawnExecutionAsync({
+  const suppressTrack =
+    forceFreshSession || Boolean(run.blueprintState?.freshSessionNodes?.[node.nodeId])
+  const ownPriorSessionId =
+    !isResumeSubTurn && !suppressTrack ? node.nativeSessionId?.trim() || null : null
+  const inheritedTrackSessionId =
+    isResumeSubTurn || suppressTrack || ownPriorSessionId
+      ? null
+      : resolveTrackNativeSessionId(run, spec, engine.db.listNodes(run.runId))
+  const effectiveNativeSessionId = suppressTrack
+    ? null
+    : isResumeSubTurn
+      ? node.nativeSessionId
+      : (ownPriorSessionId ?? inheritedTrackSessionId)
+  const effectiveFollowUp = !suppressTrack && (isResumeSubTurn || Boolean(effectiveNativeSessionId))
+  const resumeNativeSession =
+    !suppressTrack && !isResumeSubTurn && Boolean(effectiveNativeSessionId)
+  const persistNativeSession = shouldPersistTrackSession(run, spec)
+
+  const handle = await engine.adapters.spawnExecutionAsync({
     executionId,
     mode: run.mode,
     cliId: spec.cliId,
@@ -189,10 +222,11 @@ async function spawnPreparedExecution(
     cwd: prep.execCwd,
     ...(readonlyDirs.length ? { readonlyDirs } : {}),
     promptText: prep.renderedPrompt,
-    nativeSessionId: node.nativeSessionId,
-    isFollowUpTurn: isResumeSubTurn,
+    nativeSessionId: effectiveNativeSessionId,
+    isFollowUpTurn: effectiveFollowUp,
+    ...(resumeNativeSession ? { resumeNativeSession: true } : {}),
+    ...(persistNativeSession ? { persistNativeSession: true } : {}),
     extraEnv,
-    onCleanup: mcp.release,
     turnTimeoutMs: spec.turnTimeoutMs,
     armTurnTimeout: false,
     ...(run.spec.orchestrationMode === 'autonomous' && engine.autonomousSilentTimeoutMs > 0
@@ -223,6 +257,7 @@ async function spawnPreparedExecution(
       })
     }
   })
+  return { handle, usedSessionResume: Boolean(effectiveNativeSessionId && effectiveFollowUp) }
 }
 
 async function terminateRevokedExecution(
@@ -246,42 +281,92 @@ async function terminateRevokedExecution(
   engine.db.blueprints.saveState(run.runId, state)
 }
 
+const SESSION_RESUME_ERR_RE =
+  /session.*(not found|expired|invalid|missing|unknown|does not exist)|no such session|could not (resume|find) session|conversation.*(not found|expired)|会话不存在|会话已失效/i
+
 async function awaitExecutionSettlement(
   context: LaunchContext,
   prep: PreparedNodeLaunch,
-  handle: CliExecutionHandle
+  mcp: NodeMcpLaunchContext,
+  hardDeadlineMs: number,
+  initialHandle: CliExecutionHandle,
+  usedSessionResume: boolean
 ): Promise<void> {
   const { engine, run, node, executionId, op } = context
-  let markSettled!: () => void
-  const settled = new Promise<void>((resolve) => {
-    markSettled = resolve
-  })
-  const entry: ActiveExecutionEntry = {
-    runId: run.runId,
-    nodeId: node.nodeId,
-    attemptSeq: node.attemptSeq,
-    subTurnSeq: node.subTurnSeq,
-    executionId,
-    handle,
-    interruptMode: 'none',
-    currentUserMessage: prep.currentUserMessage,
-    deliveredInjectionIds: prep.deliveredInjectionIds,
-    settled
-  }
-  engine.registerActiveExecution(entry)
-  try {
-    if ((await handle.spawned) && prep.deliveredInjectionIds.length > 0) {
-      await engine.acknowledgeDeliveredInjections(
-        run.runId,
-        node,
-        executionId,
-        prep.injections,
-        new Set(prep.deliveredInjectionIds)
-      )
+  let handle = initialHandle
+  let canFallbackToFresh = usedSessionResume
+
+  while (true) {
+    let markSettled!: () => void
+    const settled = new Promise<void>((resolve) => {
+      markSettled = resolve
+    })
+    const entry: ActiveExecutionEntry = {
+      runId: run.runId,
+      nodeId: node.nodeId,
+      attemptSeq: node.attemptSeq,
+      subTurnSeq: node.subTurnSeq,
+      executionId,
+      handle,
+      interruptMode: 'none',
+      currentUserMessage: prep.currentUserMessage,
+      deliveredInjectionIds: prep.deliveredInjectionIds,
+      settled
     }
-    const exit = await handle.done
-    await settleExecutionExit(engine, run, node.nodeId, executionId, op, entry, exit)
-  } finally {
-    markSettled()
+    engine.registerActiveExecution(entry)
+    try {
+      if ((await handle.spawned) && prep.deliveredInjectionIds.length > 0) {
+        await engine.acknowledgeDeliveredInjections(
+          run.runId,
+          node,
+          executionId,
+          prep.injections,
+          new Set(prep.deliveredInjectionIds)
+        )
+      }
+      const exit = await handle.done
+      const stderrAndSummary = `${exit.rawStderrTail}\n${exit.assistantSummary}`.trim()
+      if (
+        canFallbackToFresh &&
+        entry.interruptMode === 'none' &&
+        exit.exitCode !== 0 &&
+        !exit.cancelled &&
+        !exit.timedOut &&
+        !exit.authBlocked &&
+        exit.exitProof !== 'unproven' &&
+        SESSION_RESUME_ERR_RE.test(stderrAndSummary) &&
+        executionStillOwned(context)
+      ) {
+        canFallbackToFresh = false
+        engine.clearActiveExecution(run.runId, node.nodeId, executionId)
+        markSettled()
+        const refreshed = engine.db.getNode(run.runId, node.nodeId)
+        if (refreshed) {
+          refreshed.nativeSessionId = null
+          engine.db.upsertNode(refreshed, new Date().toISOString())
+        }
+        node.nativeSessionId = null
+        const respawned = await spawnPreparedExecution(context, prep, mcp, hardDeadlineMs, true)
+        handle = respawned.handle
+        if (!executionStillOwned(context)) {
+          await terminateRevokedExecution(context, handle)
+          return
+        }
+        continue
+      }
+      if (run.blueprintState?.freshSessionNodes?.[node.nodeId] && engine.db.isOpen()) {
+        await engine.withRunLock(run.runId, () => {
+          const freshRun = engine.db.getRun(run.runId)
+          if (freshRun?.blueprintState?.freshSessionNodes?.[node.nodeId]) {
+            delete freshRun.blueprintState.freshSessionNodes[node.nodeId]
+            engine.db.blueprints.saveState(run.runId, freshRun.blueprintState)
+          }
+        })
+      }
+      await settleExecutionExit(engine, run, node.nodeId, executionId, op, entry, exit)
+      return
+    } finally {
+      markSettled()
+    }
   }
 }

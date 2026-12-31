@@ -8,6 +8,7 @@ import { generateLowercaseId } from '../../../../shared/workflow/workflow-valida
 import type { WorkflowDb } from '../db/workflow-db'
 import { writeTargetBaseIndex } from './directory-snapshot'
 import { seedAndSnapshotEphemeralDir } from './ephemeral-output-collector'
+import { isSameDirectoryPath } from './workspace-track'
 import {
   findAdminDirByWorktreePath,
   normalizeCommonDirKey,
@@ -269,6 +270,10 @@ export class NodeSandboxManager {
     worktreeBranch: string | null
     workspaceKind?: 'git_worktree' | 'ephemeral_dir'
   }): Promise<{ cleaned: boolean; queuedCleanupId: string | null; error?: string }> {
+    // Hard safety guardrail: direct_repo nodes share run.repoPath and must NEVER be deleted or renamed.
+    if (isSameDirectoryPath(args.worktreePath, args.repoPath)) {
+      return { cleaned: true, queuedCleanupId: null }
+    }
     const now = new Date().toISOString()
     const workspaceKind = args.workspaceKind ?? (args.repoPath ? 'git_worktree' : 'ephemeral_dir')
     const cleanupRecord: PendingSandboxCleanupRecord = {
@@ -379,6 +384,14 @@ export class NodeSandboxManager {
     let resolvedCount = 0
     for (const rec of records) {
       try {
+        if (isSameDirectoryPath(rec.worktreePath, rec.repoPath)) {
+          rec.stage = 'done'
+          rec.lastError = null
+          rec.updatedAt = new Date().toISOString()
+          this.options.db.upsertSandboxCleanup(rec)
+          resolvedCount += 1
+          continue
+        }
         if (rec.stage === 'pending_rename' && rec.worktreePath) {
           const renamed = await this.renameToTrashWithBackoff(rec.worktreePath)
           if (!renamed.ok) {

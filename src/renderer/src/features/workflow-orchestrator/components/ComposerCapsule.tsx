@@ -34,6 +34,7 @@ type ComposerCapsuleProps = {
   workspaceLabel: string
   repoPath: string
   workspaceReadOnly?: boolean
+  hideWorkspaceSelector?: boolean
   onWorkspaceChange: (binding: ResolvedWorkspaceBinding) => void
   dagSummaryText?: string
   dagSummarySlot?: React.ReactNode
@@ -67,6 +68,7 @@ export function ComposerCapsule({
   workspaceLabel,
   repoPath,
   workspaceReadOnly = false,
+  hideWorkspaceSelector = false,
   onWorkspaceChange,
   dagSummaryText,
   dagSummarySlot,
@@ -129,16 +131,22 @@ export function ComposerCapsule({
           disabled && 'opacity-55'
         )}
       >
-        <div className="flex items-center justify-between gap-2">
-          <WorkspaceBindPopover
-            workspacePolicy={workspacePolicy}
-            workspaceLabel={workspaceLabel}
-            repoPath={repoPath}
-            readOnly={workspaceReadOnly}
-            onChange={onWorkspaceChange}
-          />
-          {headerRightSlot}
-        </div>
+        {!hideWorkspaceSelector || headerRightSlot ? (
+          <div className="flex items-center justify-between gap-2">
+            {!hideWorkspaceSelector ? (
+              <WorkspaceBindPopover
+                workspacePolicy={workspacePolicy}
+                workspaceLabel={workspaceLabel}
+                repoPath={repoPath}
+                readOnly={workspaceReadOnly}
+                onChange={onWorkspaceChange}
+              />
+            ) : (
+              <span />
+            )}
+            {headerRightSlot}
+          </div>
+        ) : null}
 
         {extraContentSlot}
 

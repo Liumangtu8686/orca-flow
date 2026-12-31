@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { Sparkles } from 'lucide-react'
 import { cn } from '@/lib/class-names'
 import { isImeOwnedKeyboardEvent } from '@/lib/text-input/ime/ime-composition-keyboard-event'
@@ -12,10 +12,16 @@ import type {
   WorkflowRunListItem,
   WorkflowRunSnapshot
 } from '../../../../../shared/workflow/workflow-types'
-import type { BlueprintAiPreview, BlueprintAutoSaveStatus } from '../store/orchestrator-types'
+import type {
+  BlueprintAiPlanTaskState,
+  BlueprintAiPreview,
+  BlueprintAutoSaveStatus
+} from '../store/orchestrator-types'
 import type { BlueprintCanvasViewMode } from '../utils/blueprint-canvas-layout'
+import type { ResolvedWorkspaceBinding } from '../utils/workspace-probe'
 import { BlueprintAiAdjustPopover } from './BlueprintWorkspacePanels'
 import { SessionTurnSwitcher } from './SessionTurnSwitcher'
+import { WorkspaceBindPopover } from './WorkspaceBindPopover'
 
 function liveEntryLabel(item: WorkflowRunListItem): string {
   const phase = deriveSessionPhase(item)
@@ -24,6 +30,9 @@ function liveEntryLabel(item: WorkflowRunListItem): string {
   }
   if (phase === 'WAITING_INPUT') {
     return '待补充 · 进入处理'
+  }
+  if (phase === 'STALLED') {
+    return '已停滞 · 进入处理'
   }
   if (phase === 'BLOCKED') {
     return '已拦截 · 进入处理'
@@ -42,7 +51,10 @@ type BlueprintWorkspaceHeaderProps = {
   autoSaveStatus: BlueprintAutoSaveStatus
   liveRunItem: WorkflowRunListItem | null
   snapshot: WorkflowRunSnapshot | null
+  workspaceBinding: ResolvedWorkspaceBinding
+  onWorkspaceChange: (binding: ResolvedWorkspaceBinding) => void
   isAiAdjusting: boolean
+  aiAdjustPlanTask: BlueprintAiPlanTaskState | null
   activePreview: BlueprintAiPreview | null
   onRenameBlueprint: (name: string) => void
   onEnterLiveRun: (runId: string) => void
@@ -65,7 +77,10 @@ export function BlueprintWorkspaceHeader({
   autoSaveStatus,
   liveRunItem,
   snapshot,
+  workspaceBinding,
+  onWorkspaceChange,
   isAiAdjusting,
+  aiAdjustPlanTask,
   activePreview,
   onRenameBlueprint,
   onEnterLiveRun,
@@ -81,8 +96,33 @@ export function BlueprintWorkspaceHeader({
 }: BlueprintWorkspaceHeaderProps): React.JSX.Element {
   const [renamingTitle, setRenamingTitle] = useState(false)
   const [titleDraft, setTitleDraft] = useState('')
-  const [adjustPopoverOpen, setAdjustPopoverOpen] = useState(false)
-  const [adjustPrompt, setAdjustPrompt] = useState('')
+  const [adjustPopoverOpen, setAdjustPopoverOpen] = useState(() =>
+    Boolean(isAiAdjusting || aiAdjustPlanTask?.status === 'failed' || activePreview)
+  )
+  const [adjustPrompt, setAdjustPrompt] = useState(
+    () => aiAdjustPlanTask?.prompt ?? activePreview?.instruction ?? ''
+  )
+  const hydratedAdjustPlanIdRef = useRef<string | null>(aiAdjustPlanTask?.planId ?? null)
+
+  useEffect(() => {
+    const restoredPrompt = aiAdjustPlanTask?.prompt ?? activePreview?.instruction ?? ''
+    if (aiAdjustPlanTask && hydratedAdjustPlanIdRef.current !== aiAdjustPlanTask.planId) {
+      hydratedAdjustPlanIdRef.current = aiAdjustPlanTask.planId
+      if (restoredPrompt) {
+        setAdjustPrompt(restoredPrompt)
+      }
+      if (isAiAdjusting || aiAdjustPlanTask.status === 'failed') {
+        setAdjustPopoverOpen(true)
+      }
+      return
+    }
+    if (restoredPrompt && !adjustPrompt.trim()) {
+      setAdjustPrompt(restoredPrompt)
+    }
+    if (activePreview) {
+      setAdjustPopoverOpen(true)
+    }
+  }, [aiAdjustPlanTask, isAiAdjusting, activePreview, adjustPrompt])
 
   useEffect(() => {
     if (overlayDismissNonce > 0) {
@@ -140,6 +180,15 @@ export function BlueprintWorkspaceHeader({
             {blueprint.name}
           </button>
         )}
+
+        <WorkspaceBindPopover
+          workspacePolicy={workspaceBinding.workspacePolicy}
+          workspaceLabel={workspaceBinding.workspaceLabel}
+          repoPath={workspaceBinding.repoPath}
+          readOnly={viewMode !== 'edit'}
+          placement="down"
+          onChange={onWorkspaceChange}
+        />
 
         {viewMode === 'edit' && !isDraft && autoSaveStatus !== 'idle' ? (
           <span
@@ -211,6 +260,7 @@ export function BlueprintWorkspaceHeader({
           adjustPrompt={adjustPrompt}
           onChangePrompt={setAdjustPrompt}
           isAiAdjusting={isAiAdjusting}
+          aiPlanTask={aiAdjustPlanTask}
           activePreview={activePreview}
           onSubmitAdjust={() => onPreviewAiAdjust(adjustPrompt)}
           onCancelAdjust={onCancelAiPlan}

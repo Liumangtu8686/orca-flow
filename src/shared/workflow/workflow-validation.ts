@@ -150,6 +150,11 @@ function normalizeNode(
     prompt: String(raw.prompt ?? ''),
     role: raw.role ?? 'executor',
     workspacePolicy,
+    ...(isShell
+      ? {}
+      : raw.sessionContinuity !== undefined
+        ? { sessionContinuity: raw.sessionContinuity }
+        : {}),
     approvalPolicy: raw.approvalPolicy ?? 'auto',
     ...(isShell ? {} : { mcpPolicy: raw.mcpPolicy ?? defaultMcpPolicy }),
     ...(isShell ? {} : { pinnedSkills: normalizePinnedSkills(raw.pinnedSkills) }),
@@ -223,6 +228,7 @@ export function normalizeWorkflowSessionSpec(raw: RawWorkflowSessionInput): Work
     ...(typeof raw.roundIndex === 'number' ? { roundIndex: raw.roundIndex } : {}),
     title: raw.title ?? `${raw.mode}:${raw.sessionId}`,
     mode: raw.mode,
+    ...(raw.executionSpace !== undefined ? { executionSpace: raw.executionSpace } : {}),
     ...(orchestrationMode ? { orchestrationMode } : {}),
     ...(autonomousConfig ? { autonomousConfig } : {}),
     repoPath,
@@ -289,6 +295,15 @@ function validateNodeBasics(
         `Node "${node.nodeId}" prompt + constraints (${requiredBytes}B) exceed contextBudgetBytes (${node.contextBudgetBytes}B)`
       )
     }
+  }
+  if (
+    node.sessionContinuity !== undefined &&
+    node.sessionContinuity !== 'continue_track' &&
+    node.sessionContinuity !== 'fresh'
+  ) {
+    errors.push(
+      `Node "${node.nodeId}" has invalid sessionContinuity "${String(node.sessionContinuity)}"`
+    )
   }
   if (
     node.mcpPolicy !== undefined &&
@@ -369,6 +384,14 @@ export function validateWorkflowSessionSpec(
     (!Number.isInteger(spec.roundIndex) || spec.roundIndex < 1 || spec.roundIndex > 1000)
   ) {
     errors.push('roundIndex must be an integer in 1..1000')
+  }
+  if (
+    spec.executionSpace !== undefined &&
+    spec.executionSpace !== 'auto' &&
+    spec.executionSpace !== 'direct_repo' &&
+    spec.executionSpace !== 'isolated_copy'
+  ) {
+    errors.push(`Invalid executionSpace "${String(spec.executionSpace)}"`)
   }
   const requiresGit = specRequiresGitRepo(spec)
   if (requiresGit && (!spec.repoPath?.trim() || !spec.baseRef?.trim())) {

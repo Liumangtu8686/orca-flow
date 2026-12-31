@@ -4,7 +4,6 @@ import { workflowRpcClient } from '../rpc/workflow-rpc-client'
 import {
   clearBlueprintWorkspaceBinding,
   clearLastWorkspaceBinding,
-  loadBlueprintWorkspaceBinding,
   loadLastWorkspaceBinding
 } from '../utils/workspace-probe'
 import { pickDefaultAiTarget } from '../utils/blueprint-distill'
@@ -15,6 +14,7 @@ import {
   createBlueprintActions,
   resetBlueprintActionQueues
 } from './orchestrator-blueprint-actions'
+import { resetBlueprintAiStreamsForTests } from './orchestrator-blueprint-ai-actions'
 import { createBoardActions } from './orchestrator-board-actions'
 import { createDraftActions } from './orchestrator-draft-actions'
 import {
@@ -68,12 +68,6 @@ function makeNotice(
 
 function buildInitialState(): OrchestratorStoreData {
   const savedProject = loadLastWorkspaceBinding()
-  const savedBlueprintWorkspace = loadBlueprintWorkspaceBinding() ?? {
-    workspacePolicy: 'none' as const,
-    workspaceLabel: '',
-    repoPath: '',
-    baseRef: 'HEAD'
-  }
   const seedDraft = () => ({
     ...createDefaultDraft('dag_workflow', 'codex'),
     ...savedProject
@@ -104,10 +98,13 @@ function buildInitialState(): OrchestratorStoreData {
     builtinExamplesRemoved: false,
     blueprintsLoading: false,
     draftBlueprint: null,
+    draftReturnBlueprintId: null,
     selectedBlueprintId: null,
-    blueprintWorkspaceBinding: savedBlueprintWorkspace,
+    activeOrcaWorkspaceBinding: null,
     blueprintEmptyStagesById: {},
+    blueprintPlanTasksById: {},
     blueprintAiPlanning: null,
+    blueprintAiPlanTask: null,
     blueprintAiPreview: null,
     blueprintAutoSaveStatus: 'idle',
     activeBlueprintRunIdByBlueprintId: {},
@@ -444,6 +441,7 @@ export const useWorkflowOrchestratorStore = create<OrchestratorStore>((set, get)
 
     resetForTests: () => {
       disposeAllRunStreams()
+      resetBlueprintAiStreamsForTests()
       snapshotReqGenByRunId.clear()
       resetNodeDetailGenerations()
       resetBlueprintActionQueues()

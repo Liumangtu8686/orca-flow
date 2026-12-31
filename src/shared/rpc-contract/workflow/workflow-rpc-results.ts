@@ -3,11 +3,12 @@ import type {
   RunBoardEntry,
   WorkflowApplyResultData,
   WorkflowCliListResult,
-  WorkflowDraftPlanResult,
   WorkflowInjectionRecord,
   WorkflowMutationResult,
   WorkflowNodeDetailResult,
   WorkflowNodeSpec,
+  WorkflowPlanGetStatusResult,
+  WorkflowPlanStartResult,
   WorkflowPlannerPrefsResult,
   WorkflowRunBoardResult,
   WorkflowRunListResult,
@@ -53,8 +54,9 @@ export type WorkflowRpcResults = WorkflowPhase6aRpcResults & {
   'workflow.template.list': WorkflowTemplateListResult
   'workflow.template.save': WorkflowMutationResult<{ template: WorkflowTemplateRecord }>
   'workflow.template.delete': WorkflowMutationResult<{ deleted: boolean }>
-  'workflow.plan.generate': WorkflowMutationResult<WorkflowDraftPlanResult>
+  'workflow.plan.generate': WorkflowMutationResult<WorkflowPlanStartResult>
   'workflow.plan.cancel': { ok: true; cancelled: boolean }
+  'workflow.plan.getStatus': WorkflowPlanGetStatusResult
   'workflow.prefs.getPlannerModel': WorkflowPlannerPrefsResult
   'workflow.prefs.setPlannerModel': WorkflowMutationResult<WorkflowPlannerPrefsResult>
   'workflow.skills.list': WorkflowSkillListResult

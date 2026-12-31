@@ -3,6 +3,7 @@ import { act } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { useAppStore } from '@/store'
 import {
   UNGROUPED_BLUEPRINT_GROUP_ID,
   type CliRadarEntry,
@@ -12,6 +13,7 @@ import {
 } from '../../../../../shared/workflow/workflow-types'
 import { BlueprintSidebar } from '../components/BlueprintSidebar'
 import { BlueprintWorkspaceStage } from '../components/BlueprintWorkspaceStage'
+import WorkflowOrchestratorConsole from '../components/WorkflowOrchestratorConsole'
 import { setWorkflowRpcTransport, type WorkflowRpcTransport } from '../rpc/workflow-rpc-client'
 import { useWorkflowOrchestratorStore } from '../store/orchestrator-store'
 import { DEFAULT_DRAFT_BLUEPRINT_NAME, DRAFT_BLUEPRINT_ID } from '../utils/blueprint-distill'
@@ -197,6 +199,13 @@ describe('Phase 6B closure fixes', () => {
   afterEach(() => {
     cleanup()
     setWorkflowRpcTransport(null)
+    useAppStore.setState({
+      repos: [],
+      activeRepoId: null,
+      activeWorktreeId: null,
+      activeWorkspaceExecutionHostId: null,
+      folderWorkspaces: []
+    })
     vi.restoreAllMocks()
   })
 
@@ -436,5 +445,325 @@ describe('Phase 6B closure fixes', () => {
     })
     expect(screen.getByTestId('blueprint-workspace-stage')).toBeTruthy()
     expect(screen.queryByText('整理后的模式')).toBeNull()
+  })
+
+  it('inherits Orca active project by default, streams inline progress with collapsed logs, and preserves prompt on failure or cancel', async () => {
+    const bp = makeBp({ blueprintId: 'bp_stream_base', name: '基线流' })
+    const streamHandlers = new Map<string, (evt: unknown) => void>()
+    const cancelCalls: unknown[] = []
+
+    const transport: WorkflowRpcTransport = {
+      call: vi.fn(async (method, params) => {
+        if (method === 'workflow.plan.generate') {
+          const planId = (params as { requestId?: string }).requestId ?? 'bpplan_stream_1'
+          return { ok: true, data: { planId } } as never
+        }
+        if (method === 'workflow.plan.cancel') {
+          cancelCalls.push(params)
+          return { ok: true, cancelled: true } as never
+        }
+        if (method === 'workflow.blueprint.listRuns') {
+          return { runs: [], total: 0, limit: 50, offset: 0 } as never
+        }
+        return { ok: true, data: {} } as never
+      }),
+      subscribeEvents: vi.fn(async ({ runId }, handlers) => {
+        streamHandlers.set(runId, handlers.onEvent as (evt: unknown) => void)
+        return { unsubscribe: () => {} }
+      })
+    }
+    setWorkflowRpcTransport(transport)
+
+    act(() => {
+      useAppStore.setState({
+        repos: [
+          {
+            id: 'repo_active_1',
+            path: 'D:\\orca-orchestrator',
+            displayName: 'orca-orchestrator',
+            badgeColor: '#10B981',
+            addedAt: 1,
+            kind: 'git',
+            worktreeBaseRef: 'main'
+          }
+        ],
+        activeRepoId: 'repo_active_1',
+        activeWorkspaceExecutionHostId: null,
+        folderWorkspaces: []
+      })
+      useWorkflowOrchestratorStore.setState({
+        blueprintGroups: GROUPS,
+        blueprints: [bp],
+        clis: CLIS
+      })
+    })
+
+    render(
+      <TooltipProvider>
+        <BlueprintWorkspaceStage />
+      </TooltipProvider>
+    )
+
+    act(() => {
+      useWorkflowOrchestratorStore.getState().startNewBlueprintDraft(UNGROUPED_BLUEPRINT_GROUP_ID)
+    })
+
+    await waitFor(() => {
+      expect(screen.getByTestId('workspace-bind-trigger').textContent).toContain(
+        'orca-orchestrator'
+      )
+    })
+
+    const draftInput = screen.getByTestId('blueprint-empty-ai-input') as HTMLTextAreaElement
+    fireEvent.change(draftInput, { target: { value: '帮我生成多阶段发布审核流' } })
+    fireEvent.click(screen.getByTestId('blueprint-empty-ai-submit-btn'))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('blueprint-empty-ai-progress')).toBeTruthy()
+      expect(streamHandlers.size).toBe(1)
+    })
+    const planId1 = [...streamHandlers.keys()][0]!
+    expect(screen.getByTestId('blueprint-empty-ai-elapsed').textContent).toMatch(/^\d{2}:\d{2}$/)
+    expect(screen.queryByTestId('blueprint-empty-ai-logs-panel')).toBeNull()
+
+    act(() => {
+      const emit = streamHandlers.get(planId1)!
+      emit({
+        seq: 1,
+        runId: planId1,
+        type: 'plan.status_changed',
+        payload: { planId: planId1, status: 'generating', startedAt: NOW, updatedAt: NOW },
+        createdAt: NOW
+      })
+      emit({
+        seq: 2,
+        runId: planId1,
+        type: 'plan.log_chunk',
+        payload: { planId: planId1, stream: 'stdout', chunk: 'analyzing repo structure...' },
+        createdAt: NOW
+      })
+    })
+    expect(screen.getByTestId('blueprint-empty-ai-stage-label').textContent).toContain(
+      '正在生成工作流草稿'
+    )
+    fireEvent.click(screen.getByTestId('blueprint-empty-ai-logs-toggle'))
+    expect(screen.getByTestId('blueprint-empty-ai-logs-panel').textContent).toContain(
+      'analyzing repo structure...'
+    )
+    // Collapse logs back before failure to test expanding full tail log on error
+    fireEvent.click(screen.getByTestId('blueprint-empty-ai-logs-toggle'))
+    expect(screen.queryByTestId('blueprint-empty-ai-logs-panel')).toBeNull()
+
+    act(() => {
+      streamHandlers.get(planId1)!({
+        seq: 3,
+        runId: planId1,
+        type: 'plan.status_changed',
+        payload: {
+          planId: planId1,
+          status: 'failed',
+          errorCode: 'INTERNAL_ERROR',
+          errorMessage: '模型执行异常退出（退出码 1）',
+          detail: 'stderr: upstream rate limit',
+          startedAt: NOW,
+          updatedAt: NOW
+        },
+        createdAt: NOW
+      })
+    })
+    await waitFor(() => {
+      expect(screen.getByTestId('blueprint-empty-ai-error').textContent).toContain(
+        '模型执行异常退出（退出码 1）'
+      )
+    })
+    expect((screen.getByTestId('blueprint-empty-ai-input') as HTMLTextAreaElement).value).toBe(
+      '帮我生成多阶段发布审核流'
+    )
+    fireEvent.click(screen.getByTestId('blueprint-empty-ai-logs-toggle'))
+    expect(screen.getByTestId('blueprint-empty-ai-logs-panel').textContent).toContain(
+      'upstream rate limit'
+    )
+
+    fireEvent.click(screen.getByTestId('blueprint-empty-ai-submit-btn'))
+    await waitFor(() => {
+      expect(screen.getByTestId('blueprint-empty-ai-cancel-btn')).toBeTruthy()
+    })
+    fireEvent.click(screen.getByTestId('blueprint-empty-ai-cancel-btn'))
+    await waitFor(() => {
+      expect(cancelCalls).toHaveLength(1)
+      expect(screen.queryByTestId('blueprint-empty-ai-progress')).toBeNull()
+    })
+    expect((screen.getByTestId('blueprint-empty-ai-input') as HTMLTextAreaElement).value).toBe(
+      '帮我生成多阶段发布审核流'
+    )
+
+    fireEvent.click(screen.getByTestId('workspace-bind-trigger'))
+    fireEvent.click(screen.getByTestId('workspace-bind-popover').querySelector('button')!)
+    expect(screen.getByTestId('workspace-bind-trigger').textContent).toContain('无项目')
+    act(() => {
+      useWorkflowOrchestratorStore.getState().startNewBlueprintDraft(UNGROUPED_BLUEPRINT_GROUP_ID)
+    })
+    expect(screen.getByTestId('workspace-bind-trigger').textContent).toContain('无项目')
+  })
+
+  it('does not cancel planning on unmount, shows sidebar generating badge, and rehydrates running/failed/succeeded drafts', async () => {
+    const baseBp = makeBp({ blueprintId: 'bp_existing', name: '已有流程' })
+    const persistedBp = makeBp({ blueprintId: 'bp_persisted_bg', name: '后台落盘流程' })
+    const cancelCalls: unknown[] = []
+    const createCalls: unknown[] = []
+    const streamHandlers = new Map<string, (evt: unknown) => void>()
+    const startedIso = new Date(Date.now() - 12_000).toISOString()
+
+    let mode: 'running' | 'failed' | 'succeeded' = 'running'
+    const transport: WorkflowRpcTransport = {
+      call: vi.fn(async (method, params) => {
+        if (method === 'workflow.blueprintGroup.list') {
+          return { groups: GROUPS } as never
+        }
+        if (method === 'workflow.blueprint.list') {
+          return { blueprints: mode === 'succeeded' ? [baseBp, persistedBp] : [baseBp] } as never
+        }
+        if (method === 'workflow.blueprint.listRuns') {
+          return { runs: [], total: 0, limit: 50, offset: 0 } as never
+        }
+        if (method === 'workflow.run.list') {
+          return { runs: [], total: 0, limit: 100, offset: 0 } as never
+        }
+        if (method === 'workflow.cli.list') {
+          return { clis: CLIS, detectedAt: NOW } as never
+        }
+        if (method === 'workflow.template.list') {
+          return { templates: [] } as never
+        }
+        if (method === 'workflow.prefs.getPlannerModel') {
+          return { pref: null, effective: null, fallbackUsed: false } as never
+        }
+        if (method === 'workflow.plan.cancel') {
+          cancelCalls.push(params)
+          return { ok: true, cancelled: true } as never
+        }
+        if (method === 'workflow.blueprint.create') {
+          createCalls.push(params)
+          return { ok: true, data: { blueprint: persistedBp } } as never
+        }
+        if (method === 'workflow.plan.getStatus') {
+          const snap =
+            mode === 'running'
+              ? {
+                  planId: 'bpplan_rehydrate_1',
+                  blueprintId: DRAFT_BLUEPRINT_ID,
+                  kind: 'draft' as const,
+                  prompt: '后台运行中的起草需求',
+                  status: 'generating' as const,
+                  startedAt: startedIso,
+                  updatedAt: NOW,
+                  finishedAt: null,
+                  lastSeq: 2,
+                  plannerCliId: 'agy' as const,
+                  plannerModel: 'gemini-3.5-pro',
+                  plannerEffort: 'medium' as const,
+                  logs: [{ stream: 'stdout' as const, chunk: 'replayed log line', createdAt: NOW }]
+                }
+              : mode === 'failed'
+                ? {
+                    planId: 'bpplan_rehydrate_fail',
+                    blueprintId: DRAFT_BLUEPRINT_ID,
+                    kind: 'draft' as const,
+                    prompt: '失败后应保留的原始提示词',
+                    status: 'failed' as const,
+                    startedAt: startedIso,
+                    updatedAt: NOW,
+                    finishedAt: NOW,
+                    lastSeq: 3,
+                    plannerCliId: 'agy' as const,
+                    plannerModel: 'gemini-3.5-pro',
+                    plannerEffort: 'medium' as const,
+                    logs: [],
+                    errorCode: 'INTERNAL_ERROR' as const,
+                    errorMessage: '后台起草异常中断',
+                    detail: 'stderr: mock tail'
+                  }
+                : {
+                    planId: 'bpplan_rehydrate_ok',
+                    blueprintId: DRAFT_BLUEPRINT_ID,
+                    kind: 'draft' as const,
+                    prompt: '后台完成的起草需求',
+                    status: 'succeeded' as const,
+                    startedAt: startedIso,
+                    updatedAt: NOW,
+                    finishedAt: NOW,
+                    lastSeq: 4,
+                    plannerCliId: 'agy' as const,
+                    plannerModel: 'gemini-3.5-pro',
+                    plannerEffort: 'medium' as const,
+                    logs: [],
+                    persistedBlueprint: persistedBp
+                  }
+          return { task: snap, tasks: [snap] } as never
+        }
+        return { ok: true, data: {} } as never
+      }),
+      subscribeEvents: vi.fn(async ({ runId }, handlers) => {
+        streamHandlers.set(runId, handlers.onEvent as (evt: unknown) => void)
+        return { unsubscribe: () => {} }
+      })
+    }
+    setWorkflowRpcTransport(transport)
+
+    // 1. Mount console while main process has a running draft -> restores generating badge + live progress + logs.
+    const view1 = render(
+      <TooltipProvider>
+        <WorkflowOrchestratorConsole />
+      </TooltipProvider>
+    )
+    await waitFor(() => {
+      expect(screen.getByTestId(`blueprint-item-generating-${DRAFT_BLUEPRINT_ID}`)).toBeTruthy()
+    })
+    fireEvent.click(screen.getByTestId(`blueprint-item-${DRAFT_BLUEPRINT_ID}`))
+    await waitFor(() => {
+      expect(screen.getByTestId('blueprint-empty-ai-progress')).toBeTruthy()
+      expect((screen.getByTestId('blueprint-empty-ai-input') as HTMLTextAreaElement).value).toBe(
+        '后台运行中的起草需求'
+      )
+    })
+
+    // Unmount (simulate switching away from orchestrator tab) -> must NEVER call workflow.plan.cancel!
+    view1.unmount()
+    expect(cancelCalls).toHaveLength(0)
+
+    // 2. Remount after task failed in background -> restores error + original prompt.
+    mode = 'failed'
+    useWorkflowOrchestratorStore.getState().resetForTests()
+    const view2 = render(
+      <TooltipProvider>
+        <WorkflowOrchestratorConsole />
+      </TooltipProvider>
+    )
+    await waitFor(() => {
+      expect(screen.getByTestId(`blueprint-item-${DRAFT_BLUEPRINT_ID}`)).toBeTruthy()
+    })
+    fireEvent.click(screen.getByTestId(`blueprint-item-${DRAFT_BLUEPRINT_ID}`))
+    await waitFor(() => {
+      expect(screen.getByTestId('blueprint-empty-ai-error').textContent).toContain(
+        '后台起草异常中断'
+      )
+      expect((screen.getByTestId('blueprint-empty-ai-input') as HTMLTextAreaElement).value).toBe(
+        '失败后应保留的原始提示词'
+      )
+    })
+    view2.unmount()
+
+    // 3. Remount after task succeeded and persisted in background -> directly shows persisted canvas without calling createBlueprint.
+    mode = 'succeeded'
+    useWorkflowOrchestratorStore.getState().resetForTests()
+    render(
+      <TooltipProvider>
+        <WorkflowOrchestratorConsole />
+      </TooltipProvider>
+    )
+    await waitFor(() => {
+      expect(screen.getByTestId('blueprint-title-display').textContent).toBe('后台落盘流程')
+    })
+    expect(createCalls).toHaveLength(0)
   })
 })

@@ -61,7 +61,7 @@ const defaultTransport: WorkflowRpcTransport = {
     method: M,
     params: RpcSendParams<M>
   ): Promise<WorkflowRpcResults[M]> => {
-    // All 16 request/response workflow RPCs run over Orca's local runtime target.
+    // All request/response workflow RPCs run over Orca's local runtime target.
     return await (
       callRuntimeRpc as (
         target: RuntimeClientTarget,
@@ -141,6 +141,8 @@ export const workflowRpcClient = {
     activeTransport.call('workflow.plan.generate', params),
   cancelPlan: (params: RpcSendParams<'workflow.plan.cancel'>) =>
     activeTransport.call('workflow.plan.cancel', params),
+  getPlanStatus: (params: RpcSendParams<'workflow.plan.getStatus'> = {}) =>
+    activeTransport.call('workflow.plan.getStatus', params),
   getPlannerModelPref: () => activeTransport.call('workflow.prefs.getPlannerModel', {}),
   setPlannerModelPref: (params: RpcSendParams<'workflow.prefs.setPlannerModel'>) =>
     activeTransport.call('workflow.prefs.setPlannerModel', params),
@@ -182,6 +184,8 @@ export const workflowRpcClient = {
     activeTransport.call('workflow.blueprint.run', params),
   listBlueprintRuns: (params: RpcSendParams<'workflow.blueprint.listRuns'>) =>
     activeTransport.call('workflow.blueprint.listRuns', params),
+  recoverBlueprintNode: (params: RpcSendParams<'workflow.blueprint.recover'>) =>
+    activeTransport.call('workflow.blueprint.recover', params),
   decideGate: (params: RpcSendParams<'workflow.gate.decide'>) =>
     activeTransport.call('workflow.gate.decide', params),
   setRunPinned: (params: RpcSendParams<'workflow.run.setPinned'>) =>

@@ -125,7 +125,8 @@ describe('Phase 4B frontend empty-input launch, draftGoal incremental replan, an
       call: vi.fn(async (method, params) => {
         if (method === 'workflow.plan.generate') {
           planCalls.push(params)
-          return { ok: true, data: planResult } as never
+          const planId = (params as { requestId?: string }).requestId ?? 'plan_1'
+          return { ok: true, data: { planId } } as never
         }
         if (method === 'workflow.prefs.setPlannerModel') {
           return {
@@ -135,7 +136,27 @@ describe('Phase 4B frontend empty-input launch, draftGoal incremental replan, an
         }
         return { ok: true, data: {} } as never
       }),
-      subscribeEvents: vi.fn(async () => ({ unsubscribe: () => {} }))
+      subscribeEvents: vi.fn(async ({ runId }, handlers) => {
+        queueMicrotask(() => {
+          handlers.onEvent({
+            seq: 1,
+            runId,
+            type: 'plan.status_changed',
+            payload: {
+              planId: runId,
+              status: 'succeeded',
+              plannerCliId: planResult.plannerCliId,
+              plannerModel: planResult.plannerModel,
+              plannerEffort: planResult.plannerEffort,
+              result: { ...planResult, requestId: runId },
+              startedAt: '2026-01-01T00:00:00.000Z',
+              updatedAt: '2026-01-01T00:00:01.000Z'
+            },
+            createdAt: '2026-01-01T00:00:01.000Z'
+          })
+        })
+        return { unsubscribe: () => {} }
+      })
     }
     setWorkflowRpcTransport(transport)
 
@@ -400,7 +421,8 @@ function buildStaleGoalTransport(
   return {
     call: vi.fn(async (method, params) => {
       if (method === 'workflow.plan.generate') {
-        return { ok: true, data: planResult } as never
+        const planId = (params as { requestId?: string }).requestId ?? 'plan_stale_test'
+        return { ok: true, data: { planId } } as never
       }
       if (method === 'workflow.run.create') {
         const p = params as { title: string; nodes: { prompt: string }[] }
@@ -451,7 +473,29 @@ function buildStaleGoalTransport(
       }
       return { ok: true, data: {} } as never
     }),
-    subscribeEvents: vi.fn(async () => ({ unsubscribe: () => {} }))
+    subscribeEvents: vi.fn(async ({ runId }, handlers) => {
+      if (runId.startsWith('plan_')) {
+        queueMicrotask(() => {
+          handlers.onEvent({
+            seq: 1,
+            runId,
+            type: 'plan.status_changed',
+            payload: {
+              planId: runId,
+              status: 'succeeded',
+              plannerCliId: planResult.plannerCliId,
+              plannerModel: planResult.plannerModel,
+              plannerEffort: planResult.plannerEffort,
+              result: { ...planResult, requestId: runId },
+              startedAt: '2026-01-01T00:00:00.000Z',
+              updatedAt: '2026-01-01T00:00:01.000Z'
+            },
+            createdAt: '2026-01-01T00:00:01.000Z'
+          })
+        })
+      }
+      return { unsubscribe: () => {} }
+    })
   }
 }
 

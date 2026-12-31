@@ -14,6 +14,7 @@ import {
   projectNodeArtifacts
 } from '../../../../../shared/workflow/typed-artifacts'
 import { nodeDetailKey } from '../store/orchestrator-store'
+import type { BlueprintAiPlanTaskState } from '../store/orchestrator-types'
 import {
   computeBlueprintCanvasLayout,
   type BlueprintCanvasViewMode
@@ -35,6 +36,7 @@ type BlueprintStateMachineCanvasProps = {
   selectedNodeId: string | null
   inFlightActions: Record<string, boolean>
   aiDraftPlanning?: boolean
+  aiDraftPlanTask?: BlueprintAiPlanTaskState | null
   onDraftWithAi?: (instruction: string) => void
   onCancelAiDraft?: () => void
   onSelectNode: (nodeId: string) => void
@@ -57,6 +59,7 @@ export function BlueprintStateMachineCanvas({
   selectedNodeId,
   inFlightActions,
   aiDraftPlanning = false,
+  aiDraftPlanTask = null,
   onDraftWithAi,
   onCancelAiDraft,
   onSelectNode,
@@ -154,6 +157,7 @@ export function BlueprintStateMachineCanvas({
     return (
       <BlueprintEmptyCanvas
         aiDraftPlanning={aiDraftPlanning}
+        aiPlanTask={aiDraftPlanTask}
         onDraftWithAi={onDraftWithAi}
         onCancelAiDraft={onCancelAiDraft}
         onAddFirstStage={() => onAddStage?.(0)}

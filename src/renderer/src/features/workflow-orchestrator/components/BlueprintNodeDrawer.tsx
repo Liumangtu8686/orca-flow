@@ -13,6 +13,7 @@ import type { BlueprintAutoSaveStatus, BlueprintNodeDrawerTab } from '../store/o
 import type { BlueprintCanvasViewMode } from '../utils/blueprint-canvas-layout'
 import { BlueprintExecutionLive } from './BlueprintExecutionLive'
 import { BlueprintNodeConfigForm } from './BlueprintNodeConfigForm'
+import type { StallRescuePayload } from './BlueprintStallRescueBar'
 import { nodeRoleLabel } from '../../../../../shared/workflow/typed-artifacts'
 
 const EMPTY_CHUNKS: readonly string[] = []
@@ -31,6 +32,8 @@ type BlueprintNodeDrawerProps = {
   clis: CliRadarEntry[]
   autoSaveStatus: BlueprintAutoSaveStatus
   canDelete: boolean
+  recoverBusy?: boolean
+  onRecoverNode?: (payload: StallRescuePayload) => Promise<boolean> | void
   onSaveNode: (updatedNode: BlueprintNode) => Promise<boolean>
   onDeleteNode: () => void
   liveChunks?: readonly string[]
@@ -50,6 +53,8 @@ export function BlueprintNodeDrawer({
   clis,
   autoSaveStatus,
   canDelete,
+  recoverBusy = false,
+  onRecoverNode,
   onSaveNode,
   onDeleteNode,
   liveChunks = EMPTY_CHUNKS
@@ -134,12 +139,15 @@ export function BlueprintNodeDrawer({
       >
         {effectiveTab === 'live' ? (
           <BlueprintExecutionLive
+            blueprint={blueprint}
             node={node}
             snapshot={snapshot}
             runtime={runtime}
             detail={detail}
             liveChunks={liveChunks}
             historyReplay={viewMode === 'run_history'}
+            recoverBusy={recoverBusy}
+            onRecoverNode={onRecoverNode}
           />
         ) : (
           <>

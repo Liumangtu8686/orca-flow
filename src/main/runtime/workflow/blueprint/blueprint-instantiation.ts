@@ -16,8 +16,59 @@ import {
   validateWorkflowSessionSpec
 } from '#shared/workflow/workflow-validation'
 import type { WorkflowEngine } from '../engine/workflow-engine'
-import { selectWorkspaceTrack } from '../sandbox/workspace-track'
+import {
+  isDirectRepoRun,
+  isSameDirectoryPath,
+  selectWorkspaceTrack
+} from '../sandbox/workspace-track'
 import { createInitialNodeRecord } from '../engine/workflow-graph-helpers'
+
+const TERMINAL_RUN_STATES = new Set(['Completed', 'Cancelled', 'Failed'])
+
+export async function findDirectRepoLockConflict(
+  engine: WorkflowEngine,
+  blueprint: WorkflowBlueprint,
+  params: WorkflowBlueprintRunParams
+): Promise<string | null> {
+  const dirInput = blueprint.inputs.find((input) => input.kind === 'directory')
+  const rawRepo =
+    (params.repoPath ?? (dirInput ? params.inputs[dirInput.key] : null))?.trim() || null
+  if (!rawRepo) {
+    return null
+  }
+  const commitSha = await engine.sandbox.resolveCommitSha(rawRepo, 'HEAD').catch(() => null)
+  if (!commitSha) {
+    return null
+  }
+  const incomingTrack = selectWorkspaceTrack({
+    git: true,
+    executionSpace: blueprint.executionSpace,
+    blueprintTitle: blueprint.name,
+    blueprintDescription: blueprint.description,
+    stages: blueprint.stages.map((stage) => ({
+      nodes: stage.nodes.map((node) => ({
+        nodeKind: node.nodeKind,
+        readonly: 'readonly' in node ? node.readonly : undefined,
+        sessionContinuity: node.nodeKind === 'ai' ? node.sessionContinuity : undefined,
+        title: node.title,
+        prompt: node.nodeKind === 'ai' ? node.prompt : undefined,
+        command: node.nodeKind === 'shell' ? node.command : undefined
+      }))
+    }))
+  })
+  if (incomingTrack !== 'direct') {
+    return null
+  }
+  for (const run of engine.db.listRuns()) {
+    if (run.runId === params.continueFromRunId || TERMINAL_RUN_STATES.has(run.state)) {
+      continue
+    }
+    if (run.baseCommitSha && isDirectRepoRun(run) && isSameDirectoryPath(run.repoPath, rawRepo)) {
+      return run.runId
+    }
+  }
+  return null
+}
 
 export function interpolateBlueprint(
   template: string,
@@ -80,6 +131,9 @@ function instantiateNode(
           ? node.command
           : node.instructions || node.title,
     workspacePolicy,
+    ...(node.nodeKind === 'ai' && node.sessionContinuity
+      ? { sessionContinuity: node.sessionContinuity }
+      : {}),
     mcpPolicy: readonly ? 'disabled' : 'inherit',
     role: node.rejectPolicy ? 'reviewer' : 'executor',
     approvalPolicy: 'auto'
@@ -183,6 +237,7 @@ export async function instantiateBlueprintRun(
     ...(link ? { threadId: link.threadId, roundIndex: link.roundIndex } : {}),
     title: params.title || blueprint.name,
     mode: 'dag_workflow',
+    ...(blueprint.executionSpace ? { executionSpace: blueprint.executionSpace } : {}),
     repoPath,
     baseRef: baseCommitSha ? 'HEAD' : null,
     baseCommitSha,
@@ -209,10 +264,17 @@ function persistBlueprintRun(
 ): void {
   state.workspaceTrack = selectWorkspaceTrack({
     git: Boolean(baseCommitSha),
+    executionSpace: state.blueprint.executionSpace,
+    blueprintTitle: state.blueprint.name,
+    blueprintDescription: state.blueprint.description,
     stages: state.blueprint.stages.map((stage) => ({
       nodes: stage.nodes.map((node) => ({
         nodeKind: node.nodeKind,
-        readonly: 'readonly' in node ? node.readonly : undefined
+        readonly: 'readonly' in node ? node.readonly : undefined,
+        sessionContinuity: node.nodeKind === 'ai' ? node.sessionContinuity : undefined,
+        title: node.title,
+        prompt: node.nodeKind === 'ai' ? node.prompt : undefined,
+        command: node.nodeKind === 'shell' ? node.command : undefined
       }))
     }))
   })

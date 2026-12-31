@@ -13,6 +13,7 @@ import { beginDirectWorkspace } from '../sandbox/direct-target-workspace'
 import type { NodeSandboxManager } from '../sandbox/node-sandbox-manager'
 import { rememberSandbox } from '../sandbox/sandbox-gc'
 import { stagingDirForTarget } from '../sandbox/sandbox-placement'
+import { isDirectRepoRun } from '../sandbox/workspace-track'
 import { sliceUtf8Safe } from '../sandbox/handoff-budget-renderer'
 import {
   buildContextEnvelopeAndPrompt,
@@ -56,7 +57,16 @@ async function resolveNodeWorkspace(args: {
   let worktreeBranch = node.worktreeBranch
   let metaDir = sandbox.getNodeMetaDir(run.runId, node.nodeId, node.attemptSeq)
 
+  const directRepo = isDirectRepoRun(run)
+
   if (spec.workspacePolicy === 'isolated_worktree') {
+    if (directRepo && run.repoPath) {
+      if (!isResumeSubTurn || !worktreePath) {
+        const created = await beginDirectWorkspace({ targetDir: run.repoPath, metaDir })
+        worktreePath = created.worktreePath
+      }
+      return { worktreePath, worktreeBranch: null, metaDir, execCwd: run.repoPath }
+    }
     if (!run.repoPath || !run.baseCommitSha) {
       const execCwd = await sandbox.createChatOnlyCwd(run.runId, node.nodeId, node.attemptSeq)
       return { worktreePath: null, worktreeBranch: null, metaDir, execCwd }
@@ -86,9 +96,8 @@ async function resolveNodeWorkspace(args: {
   }
 
   if (spec.workspacePolicy === 'ephemeral_dir') {
-    const direct = run.blueprintState?.workspaceTrack === 'direct' && Boolean(run.repoPath)
     if (!isResumeSubTurn || !worktreePath) {
-      if (direct && run.repoPath) {
+      if (directRepo && run.repoPath) {
         const created = await beginDirectWorkspace({ targetDir: run.repoPath, metaDir })
         worktreePath = created.worktreePath
       } else {

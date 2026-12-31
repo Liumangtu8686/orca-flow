@@ -16,6 +16,7 @@ import {
   WorkflowNodeUpdateConfigParams,
   WorkflowPlanCancelParams,
   WorkflowPlanGenerateParams,
+  WorkflowPlanGetStatusParams,
   WorkflowPrefsGetPlannerModelParams,
   WorkflowPrefsSetPlannerModelParams,
   WorkflowRunAppendBoardEntryParams,
@@ -270,9 +271,9 @@ export const WORKFLOW_METHODS = [
     share: 'not-shared',
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowPlanGenerateParams,
-    handler: async (params, ctx) => {
-      const control = await ctx.runtime.parts.workflow.getWorkflowControl()
-      return control.generatePlan(params, ctx.signal)
+    handler: async (params, { runtime }) => {
+      const control = await runtime.parts.workflow.getWorkflowControl()
+      return control.generatePlan(params)
     }
   }),
   defineMethod({
@@ -281,9 +282,21 @@ export const WORKFLOW_METHODS = [
     share: 'not-shared',
     callers: LOCAL_ONLY_CALLERS,
     params: WorkflowPlanCancelParams,
-    handler: async ({ requestId }, { runtime }) => {
+    handler: async (params, { runtime }) => {
       const control = await runtime.parts.workflow.getWorkflowControl()
-      return control.cancelPlan(requestId)
+      const targetId = params.planId ?? params.requestId ?? ''
+      return control.cancelPlan(targetId)
+    }
+  }),
+  defineMethod({
+    name: 'workflow.plan.getStatus',
+    permission: 'workspace',
+    share: 'not-shared',
+    callers: LOCAL_ONLY_CALLERS,
+    params: WorkflowPlanGetStatusParams,
+    handler: async (params, { runtime }) => {
+      const control = await runtime.parts.workflow.getWorkflowControl()
+      return control.getPlanStatus(params)
     }
   }),
   defineMethod({

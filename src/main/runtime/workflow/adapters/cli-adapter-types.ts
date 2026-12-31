@@ -20,6 +20,7 @@ export type CliCommandSpec = {
   cleanup?: () => Promise<void>
   decodeChunk?: (buf: Buffer) => string
   zeroTokenUsage?: boolean
+  usesNativeSession?: boolean
 }
 
 export type CliAdapterRunRequest = {
@@ -37,6 +38,8 @@ export type CliAdapterRunRequest = {
   promptText: string
   nativeSessionId?: string | null
   isFollowUpTurn?: boolean
+  resumeNativeSession?: boolean
+  persistNativeSession?: boolean
   plannerMode?: boolean
   maxSummaryChars?: number
   extraEnv?: Record<string, string>

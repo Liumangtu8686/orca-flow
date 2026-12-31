@@ -1,103 +1,44 @@
 import {
   UNGROUPED_BLUEPRINT_GROUP_ID,
-  type BlueprintInput,
   type BlueprintNode,
   type BlueprintStage,
   type WorkflowBlueprint,
   type WorkflowBlueprintDefinition
 } from '../../../../../shared/workflow/workflow-phase6a-types'
+import {
+  buildAiPromptWithGoalRef,
+  DEFAULT_BLUEPRINT_INPUTS,
+  DEFAULT_DRAFT_BLUEPRINT_NAME,
+  DRAFT_BLUEPRINT_ID,
+  isDefaultDraftBlueprintName,
+  pickDefaultAiTarget,
+  pickUniqueBlueprintName,
+  sanitizeBlueprintStages,
+  slugNodeId,
+  slugStageId
+} from '../../../../../shared/workflow/workflow-blueprint-planner'
 import type {
   CliRadarEntry,
-  WorkflowCliId,
-  WorkflowEffort,
   WorkflowRunSnapshot
 } from '../../../../../shared/workflow/workflow-types'
 
-export const DRAFT_BLUEPRINT_ID = 'draft_new' as const
-export const DEFAULT_DRAFT_BLUEPRINT_NAME = '未命名工作模式'
-
-export function isDefaultDraftBlueprintName(name: string): boolean {
-  const trimmed = name.trim()
-  return (
-    !trimmed ||
-    trimmed === DEFAULT_DRAFT_BLUEPRINT_NAME ||
-    new RegExp(`^${DEFAULT_DRAFT_BLUEPRINT_NAME}\\s+\\d+$`).test(trimmed)
-  )
-}
-
-export function pickUniqueBlueprintName(baseName: string, existingNames: Iterable<string>): string {
-  const trimmed = baseName.trim() || DEFAULT_DRAFT_BLUEPRINT_NAME
-  const used = new Set<string>()
-  for (const name of existingNames) {
-    const normalized = name.trim()
-    if (normalized) {
-      used.add(normalized)
-    }
-  }
-  if (!used.has(trimmed)) {
-    return trimmed
-  }
-  let idx = 2
-  while (used.has(`${trimmed} ${idx}`)) {
-    idx += 1
-  }
-  return `${trimmed} ${idx}`
-}
-
-export const DEFAULT_BLUEPRINT_INPUTS: BlueprintInput[] = [
-  {
-    key: 'goal',
-    label: '任务需求',
-    kind: 'textarea',
-    required: true,
-    placeholder: '输入本次任务需求，按上方流程运行…'
-  },
-  {
-    key: 'directory',
-    label: '目标仓库（可选）',
-    kind: 'directory',
-    required: false,
-    placeholder: '留空则无需绑定本地仓库'
-  }
-]
-
-export function slugNodeId(raw: string, fallback: string, used: Set<string>): string {
-  const cleaned = raw
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]/g, '_')
-    .replace(/^[^a-z]+/, '')
-    .slice(0, 24)
-  const base = cleaned.length >= 2 ? cleaned : fallback
-  let candidate = base
-  let idx = 2
-  while (used.has(candidate)) {
-    candidate = `${base.slice(0, 24)}_${idx}`
-    idx += 1
-  }
-  used.add(candidate)
-  return candidate
-}
-
-export function slugStageId(raw: string, fallback: string, used: Set<string>): string {
-  const cleaned = raw
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]/g, '_')
-    .replace(/^[^a-z]+/, '')
-    .slice(0, 48)
-  const base = cleaned.length >= 2 ? cleaned : fallback
-  let candidate = base
-  let idx = 2
-  while (used.has(candidate)) {
-    candidate = `${base.slice(0, 48)}_${idx}`
-    idx += 1
-  }
-  used.add(candidate)
-  return candidate
+export {
+  buildAiPromptWithGoalRef,
+  DEFAULT_BLUEPRINT_INPUTS,
+  DEFAULT_DRAFT_BLUEPRINT_NAME,
+  DRAFT_BLUEPRINT_ID,
+  isDefaultDraftBlueprintName,
+  pickDefaultAiTarget,
+  pickUniqueBlueprintName,
+  sanitizeBlueprintStages,
+  slugNodeId,
+  slugStageId
 }
 
 export function createEmptyDraftBlueprint(
   groupId: string = UNGROUPED_BLUEPRINT_GROUP_ID,
-  existingNames: Iterable<string> = []
+  existingNames: Iterable<string> = [],
+  workspaceBinding: WorkflowBlueprintDefinition['workspaceBinding'] = null
 ): WorkflowBlueprint {
   const now = new Date().toISOString()
   return {
@@ -105,6 +46,7 @@ export function createEmptyDraftBlueprint(
     groupId: groupId || UNGROUPED_BLUEPRINT_GROUP_ID,
     name: pickUniqueBlueprintName(DEFAULT_DRAFT_BLUEPRINT_NAME, existingNames),
     description: '',
+    workspaceBinding: workspaceBinding ?? null,
     sortOrder: 0,
     isBuiltin: false,
     revision: 0,
@@ -122,48 +64,14 @@ export function extractBlueprintDefinition(
     groupId: blueprint.groupId,
     name: blueprint.name,
     description: blueprint.description,
+    ...(blueprint.executionSpace ? { executionSpace: blueprint.executionSpace } : {}),
+    ...(blueprint.workspaceBinding !== undefined
+      ? { workspaceBinding: blueprint.workspaceBinding }
+      : {}),
     sortOrder: blueprint.sortOrder,
     inputs: blueprint.inputs,
     stages: blueprint.stages
   }
-}
-
-export function pickDefaultAiTarget(
-  clis: readonly CliRadarEntry[],
-  opts: { readonlyRequired?: boolean } = {}
-): {
-  cliId: Exclude<WorkflowCliId, 'shell'>
-  model: string | null
-  effort: WorkflowEffort
-} {
-  const aiClis = clis.filter((c) => c.adapterRegistered && c.id !== 'shell' && c.id !== 'custom')
-  const installed = aiClis.filter((c) => c.installed)
-  const pickFrom = (pool: readonly CliRadarEntry[]): CliRadarEntry | null => {
-    if (opts.readonlyRequired) {
-      return (
-        pool.find((c) => c.online && c.capabilities.readonlySupported) ??
-        pool.find((c) => c.capabilities.readonlySupported) ??
-        null
-      )
-    }
-    return pool.find((c) => c.online) ?? pool[0] ?? null
-  }
-  const chosen =
-    pickFrom(installed) ??
-    installed.find((c) => c.online) ??
-    installed[0] ??
-    pickFrom(aiClis) ??
-    aiClis[0] ??
-    null
-  if (chosen) {
-    const cliId = chosen.id as Exclude<WorkflowCliId, 'shell'>
-    const model = chosen.defaultModel ?? chosen.availableModels[0]?.id ?? null
-    const effort: WorkflowEffort = chosen.supportedEfforts.includes('medium')
-      ? 'medium'
-      : (chosen.supportedEfforts[0] ?? null)
-    return { cliId, model, effort }
-  }
-  return { cliId: 'codex', model: 'gpt-6.1-sol', effort: 'medium' }
 }
 
 export function createDefaultBlueprintNode(
@@ -204,61 +112,6 @@ export function createDefaultBlueprintStage(
   }
 }
 
-function sanitizeTemplateVariables(text: string, allowedInputKeys: ReadonlySet<string>): string {
-  return text.replace(/\{\{([^{}]+)\}\}/g, (full, rawVar: string) => {
-    const variable = rawVar.trim()
-    if (variable === 'prev.summary' || variable === 'reject.reason') {
-      return full
-    }
-    if (variable.startsWith('input.') && allowedInputKeys.has(variable.slice(6))) {
-      return full
-    }
-    return ''
-  })
-}
-
-/** Ensures all rejectPolicy targets strictly point upstream and strips unknown template variables. */
-export function sanitizeBlueprintStages(
-  stages: readonly BlueprintStage[],
-  allowedInputKeys: ReadonlySet<string> = new Set(['goal', 'directory'])
-): BlueprintStage[] {
-  const stageIndexByNodeId = new Map<string, number>()
-  stages.forEach((stage, idx) => {
-    for (const node of stage.nodes) {
-      stageIndexByNodeId.set(node.nodeId, idx)
-    }
-  })
-
-  return stages.map((stage, stageIdx) => ({
-    ...stage,
-    nodes: stage.nodes.map((node) => {
-      const targetStageIdx = node.rejectPolicy
-        ? stageIndexByNodeId.get(node.rejectPolicy.targetNodeId)
-        : undefined
-      const validReject =
-        node.rejectPolicy && targetStageIdx !== undefined && targetStageIdx < stageIdx
-          ? {
-              targetNodeId: node.rejectPolicy.targetNodeId,
-              maxLoops: Math.max(1, Math.min(10, Math.round(node.rejectPolicy.maxLoops)))
-            }
-          : null
-
-      if (node.nodeKind === 'ai') {
-        const cleanedPrompt = sanitizeTemplateVariables(node.prompt, allowedInputKeys).trim()
-        return { ...node, prompt: cleanedPrompt || '{{input.goal}}', rejectPolicy: validReject }
-      }
-      if (node.nodeKind === 'shell') {
-        const cleanedCmd = sanitizeTemplateVariables(node.command, allowedInputKeys).trim()
-        return { ...node, command: cleanedCmd || 'echo ok', rejectPolicy: validReject }
-      }
-      const cleanedInstructions = node.instructions
-        ? sanitizeTemplateVariables(node.instructions, allowedInputKeys).trim()
-        : undefined
-      return { ...node, instructions: cleanedInstructions || undefined, rejectPolicy: validReject }
-    })
-  }))
-}
-
 /** Removes a node from stages and cleans any downstream rejectPolicy pointing to it. */
 export function removeBlueprintNodeFromStages(
   stages: readonly BlueprintStage[],
@@ -278,28 +131,6 @@ export function removeBlueprintNodeFromStages(
     return { ...stage, nodes: remaining }
   })
   return { stages: sanitizeBlueprintStages(updated, allowedInputKeys), emptiedStageId }
-}
-
-export function buildAiPromptWithGoalRef(rawPrompt: string, stageIndex: number): string {
-  const cleaned = rawPrompt.trim()
-  const hasGoal = cleaned.includes('{{input.goal}}')
-  const hasPrev = cleaned.includes('{{prev.summary}}')
-  if (!cleaned) {
-    return stageIndex === 0
-      ? '{{input.goal}}\n退回说明：{{reject.reason}}'
-      : '基于任务需求与上一阶段结果继续推进：\n{{input.goal}}\n上阶段摘要：{{prev.summary}}'
-  }
-  const parts = [cleaned]
-  if (!hasGoal) {
-    parts.push('任务需求：{{input.goal}}')
-  }
-  if (stageIndex > 0 && !hasPrev) {
-    parts.push('上阶段摘要：{{prev.summary}}')
-  }
-  if (stageIndex === 0 && !cleaned.includes('{{reject.reason}}')) {
-    parts.push('退回说明：{{reject.reason}}')
-  }
-  return parts.join('\n')
 }
 
 /** Converts a completed solo/autonomous run into a valid reusable Blueprint definition. */
@@ -404,6 +235,18 @@ export function distillRunSnapshotToBlueprint(
     })
   }
 
+  const nearestAi = (() => {
+    for (let s = stages.length - 1; s >= 0; s -= 1) {
+      for (let n = stages[s]!.nodes.length - 1; n >= 0; n -= 1) {
+        const candidate = stages[s]!.nodes[n]
+        if (candidate?.nodeKind === 'ai' && !candidate.readonly) {
+          return candidate.nodeId
+        }
+      }
+    }
+    return stages.at(-1)?.nodes[0]?.nodeId ?? stages[0]!.nodes[0]!.nodeId
+  })()
+
   stages.push({
     stageId: `stage_${stages.length + 1}`,
     title: '人工拍板',
@@ -412,7 +255,7 @@ export function distillRunSnapshotToBlueprint(
         nodeId: slugNodeId('human_review', 'gate_final', usedIds),
         title: '审阅结果并放行',
         nodeKind: 'human_gate',
-        rejectPolicy: { targetNodeId: stages[0]!.nodes[0]!.nodeId, maxLoops: 2 }
+        rejectPolicy: { targetNodeId: nearestAi, maxLoops: 2 }
       }
     ]
   })

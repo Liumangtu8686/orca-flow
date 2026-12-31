@@ -5,6 +5,7 @@ import type {
   WorkflowTemplateStageSpec,
   WorkspacePolicy
 } from '../../../../../shared/workflow/workflow-types'
+import { runAsyncWorkflowPlan } from '../rpc/workflow-plan-runner'
 import { createIdempotencyKey, workflowRpcClient } from '../rpc/workflow-rpc-client'
 import { readCliQuotaHints } from '../utils/quota-hints'
 import { createDraftNode, summarizeDraftTrackForPlanner } from './orchestrator-draft-helpers'
@@ -111,6 +112,9 @@ export function createPlanTemplateActions({
   | 'generatePlanInPane'
   | 'cancelPlanInPane'
 > {
+  const activePanePlanUnsub = new Map<string, () => void>()
+  const activePanePlanId = new Map<string, string>()
+
   return {
     refreshTemplates: async () => {
       set({ templatesLoading: true })
@@ -291,10 +295,21 @@ export function createPlanTemplateActions({
       if (!active) {
         return
       }
+      const planId = activePanePlanId.get(paneId) ?? active.requestId
+      activePanePlanId.delete(paneId)
+      const unsub = activePanePlanUnsub.get(paneId)
+      activePanePlanUnsub.delete(paneId)
       set((state) => ({
         planningByPaneId: { ...state.planningByPaneId, [paneId]: null }
       }))
-      await workflowRpcClient.cancelPlan({ requestId: active.requestId }).catch(() => {})
+      if (unsub) {
+        try {
+          unsub()
+        } catch {
+          // Ignore teardown errors
+        }
+      }
+      await workflowRpcClient.cancelPlan({ planId, requestId: planId }).catch(() => {})
     },
 
     generatePlanInPane: async (paneId, prompt, opts = {}) => {
@@ -319,6 +334,8 @@ export function createPlanTemplateActions({
         }
       }))
 
+      const isCurrent = (): boolean => get().planningByPaneId[paneId]?.requestId === requestId
+
       try {
         const stateSnap = get()
         const pane = stateSnap.panes[paneId]
@@ -328,42 +345,59 @@ export function createPlanTemplateActions({
           ? summarizeDraftTrackForPlanner(pane.draft.stages)
           : null
         const quotaHints = await readCliQuotaHints()
-        if (get().planningByPaneId[paneId]?.requestId !== requestId) {
+        if (!isCurrent()) {
           return false
         }
-        const res = await workflowRpcClient.generatePlan({
-          requestId,
-          prompt: effectivePrompt,
-          workspacePolicy: pane.draft.workspacePolicy,
-          repoPath: pane.draft.repoPath || null,
-          ...(plannerTarget
-            ? {
-                preferredCliId: plannerTarget.cliId,
-                preferredModel: plannerTarget.model,
-                preferredEffort: plannerTarget.effort
+        const outcome = await runAsyncWorkflowPlan(
+          {
+            requestId,
+            prompt: effectivePrompt,
+            workspacePolicy: pane.draft.workspacePolicy,
+            repoPath: pane.draft.repoPath || null,
+            ...(plannerTarget
+              ? {
+                  preferredCliId: plannerTarget.cliId,
+                  preferredModel: plannerTarget.model,
+                  preferredEffort: plannerTarget.effort
+                }
+              : {}),
+            ...(isIncremental
+              ? { draftGoal: existingGoal.slice(0, MAX_DRAFT_GOAL_CHARS), currentTrackSummary }
+              : {}),
+            ...(Object.keys(quotaHints).length > 0 ? { quotaHints } : {}),
+            previousRoundSummary: opts.previousRoundSummary ?? null
+          },
+          {
+            isCancelled: () => !isCurrent(),
+            onStarted: (planId) => {
+              if (isCurrent()) {
+                activePanePlanId.set(paneId, planId)
               }
-            : {}),
-          ...(isIncremental
-            ? { draftGoal: existingGoal.slice(0, MAX_DRAFT_GOAL_CHARS), currentTrackSummary }
-            : {}),
-          ...(Object.keys(quotaHints).length > 0 ? { quotaHints } : {}),
-          previousRoundSummary: opts.previousRoundSummary ?? null
-        })
-        if (get().planningByPaneId[paneId]?.requestId !== requestId) {
+            },
+            onSubscribeHandle: (unsub) => {
+              if (isCurrent()) {
+                activePanePlanUnsub.set(paneId, unsub)
+              }
+            }
+          }
+        )
+        activePanePlanUnsub.delete(paneId)
+        activePanePlanId.delete(paneId)
+        if (!isCurrent()) {
           return false
         }
         set((state) => ({
           planningByPaneId: { ...state.planningByPaneId, [paneId]: null }
         }))
-        if (!res.ok) {
-          if (res.code !== 'RUNTIME_RESTART_INTERRUPTED') {
-            set({ notice: makeNotice('error', res.message, res.code) })
+        if (!outcome.ok) {
+          if (!outcome.cancelled && !outcome.detached) {
+            set({ notice: makeNotice('error', outcome.message, outcome.code) })
           }
           return false
         }
         const latestPane = get().panes[paneId]
         const nextStages = adaptStagesForWorkspace(
-          res.data.stages,
+          outcome.data.stages,
           latestPane.draft.workspacePolicy
         )
         const expandId = opts.expandRunId ?? latestPane.runId
@@ -375,9 +409,9 @@ export function createPlanTemplateActions({
             ? { ...state.trackExpandedByRunId, [expandId]: true }
             : state.trackExpandedByRunId,
           plannerModelEffective: {
-            cliId: res.data.plannerCliId,
-            model: res.data.plannerModel,
-            effort: res.data.plannerEffort
+            cliId: outcome.data.plannerCliId,
+            model: outcome.data.plannerModel,
+            effort: outcome.data.plannerEffort
           },
           panes: {
             ...state.panes,
@@ -387,18 +421,20 @@ export function createPlanTemplateActions({
                 ...state.panes[paneId].draft,
                 mode: 'dag_workflow',
                 orchestrationMode: 'plan',
-                title: res.data.title,
+                title: outcome.data.title,
                 draftGoal: nextDraftGoal,
                 plannedNodeIds: nextStages.flatMap((s) => s.nodes.map((n) => n.localId)),
                 stages: nextStages
               }
             }
           },
-          notice: makeNotice('info', `✦ ${res.data.rationale}`)
+          notice: makeNotice('info', `✦ ${outcome.data.rationale}`)
         }))
         return true
       } catch (err) {
-        if (get().planningByPaneId[paneId]?.requestId === requestId) {
+        activePanePlanUnsub.delete(paneId)
+        activePanePlanId.delete(paneId)
+        if (isCurrent()) {
           set((state) => ({
             planningByPaneId: { ...state.planningByPaneId, [paneId]: null },
             notice: makeNotice('error', `生成编排草案失败：${String(err)}`)

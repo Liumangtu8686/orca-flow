@@ -17,11 +17,16 @@ import { WorkflowSkillsBridge } from '../adapters/workflow-skills-bridge'
 import type { WorkflowDb } from '../db/workflow-db'
 import type { NodeSandboxManager } from '../sandbox/node-sandbox-manager'
 import { applySessionHold } from '#shared/workflow/session-model'
-import { computeRunLifecycleState } from './workflow-graph-helpers'
+import { computeRunLifecycleState, findNodeSpec } from './workflow-graph-helpers'
 import { recoverWorkflowOnStartup } from './workflow-recovery'
 import { executeWorkflowLaunch } from './workflow-execution'
 import { blueprintNodeAdmissible, prepareBlueprintStage } from '../blueprint/blueprint-scheduler'
 import { promoteCompletedBlueprintOutputs } from '../sandbox/promotion-settle'
+import {
+  hasActiveDirectRepoWriter,
+  isDirectRepoRun,
+  isWritableNodeSpec
+} from '../sandbox/workspace-track'
 
 export type EventSubscriber = (event: WorkflowEventRecord) => void
 
@@ -345,6 +350,11 @@ export class WorkflowEngine {
 
         queueReadyNodes(this, run, nodes, nodeMap, now, emitted)
 
+        const directRepo = isDirectRepoRun(run)
+        let hasActiveDirectWriter =
+          directRepo &&
+          hasActiveDirectRepoWriter(run, nodes, (id) => this.activeExecutions.has(`${runId}:${id}`))
+
         const candidates = nodes.filter(
           (n) =>
             n.pendingRunIntent !== 'none' &&
@@ -356,6 +366,13 @@ export class WorkflowEngine {
         for (const node of candidates) {
           if (occupied >= run.concurrencyLimit) {
             break
+          }
+          const candidateSpec = findNodeSpec(run, node.nodeId)
+          const isDirectWriter = Boolean(
+            directRepo && candidateSpec && isWritableNodeSpec(run, candidateSpec)
+          )
+          if (isDirectWriter && hasActiveDirectWriter) {
+            continue
           }
           const intent: PendingRunIntent = node.pendingRunIntent
           const isResumeSubTurn =
@@ -369,7 +386,9 @@ export class WorkflowEngine {
             node.workspaceIntegrity = 'clean'
             node.currentManifestId = null
             node.pendingApprovalManifestId = null
-            node.nativeSessionId = null
+            if (!run.blueprintState || run.blueprintState.freshSessionNodes?.[node.nodeId]) {
+              node.nativeSessionId = null
+            }
             node.handoff = null
             node.usage = {
               inputTokens: null,
@@ -408,6 +427,9 @@ export class WorkflowEngine {
           }
           this.db.upsertOperation(op)
           occupied += 1
+          if (isDirectWriter) {
+            hasActiveDirectWriter = true
+          }
           launchPlans.push({ run, node: { ...node }, op, isResumeSubTurn })
         }
         this.updateRunLifecycleInTx(run, now, emitted)
@@ -417,7 +439,7 @@ export class WorkflowEngine {
     this.broadcastEvents(emitted)
     for (const plan of launchPlans) {
       const key = `${runId}:${plan.node.nodeId}`
-      const task = this.executeLaunchOutsideLock(plan.run, plan.node, plan.op, plan.isResumeSubTurn)
+      const task = executeWorkflowLaunch(this, plan.run, plan.node, plan.op, plan.isResumeSubTurn)
       this.launchTasks.set(key, task)
       void task.finally(() => {
         if (this.launchTasks.get(key) === task) {
@@ -426,15 +448,6 @@ export class WorkflowEngine {
       })
     }
     await promoteCompletedBlueprintOutputs(this, runId).catch(() => {})
-  }
-
-  private executeLaunchOutsideLock(
-    run: WorkflowRunRecord,
-    node: NodeRuntimeRecord,
-    op: WorkflowOperationRecord,
-    isResumeSubTurn: boolean
-  ): Promise<void> {
-    return executeWorkflowLaunch(this, run, node, op, isResumeSubTurn)
   }
 
   async commitPreSpawnMetadata(

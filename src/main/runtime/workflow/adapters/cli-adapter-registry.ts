@@ -171,7 +171,7 @@ function launchContainedProcess(
   }
 
   const startedAtMs = Date.now()
-  const usedNativeSession = false
+  const usedNativeSession = Boolean(spec.usesNativeSession)
   let capturedSessionId: string | null = req.nativeSessionId ?? null
   let inputTokens: number | null = spec.zeroTokenUsage ? 0 : null
   let outputTokens: number | null = spec.zeroTokenUsage ? 0 : null

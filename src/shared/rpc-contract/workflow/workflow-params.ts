@@ -1,7 +1,11 @@
 import { z } from 'zod'
 import { lazyZodSchema } from '../../schema/lazy-zod-schema'
+import { BlueprintWorkspaceBindingSchema } from '../../workflow/workflow-blueprint-validation'
 
 const LowercaseRunId = lazyZodSchema(() => z.string().regex(/^run_[a-z0-9_-]{8,32}$/))
+const EventStreamTargetId = lazyZodSchema(() =>
+  z.string().regex(/^(?:run|plan|bpplan|bpadj)_[a-z0-9_-]{4,64}$/)
+)
 const LowercaseNodeId = lazyZodSchema(() => z.string().regex(/^[a-z][a-z0-9_-]{1,31}$/))
 const IdempotencyKey = lazyZodSchema(() => z.string().trim().min(4).max(128))
 
@@ -42,6 +46,7 @@ const WorkflowNodeParam = lazyZodSchema(() =>
     workspacePolicy: z
       .enum(['isolated_worktree', 'readonly_base', 'ephemeral_dir', 'none'])
       .optional(),
+    sessionContinuity: z.enum(['continue_track', 'fresh']).optional(),
     approvalPolicy: z.enum(['auto', 'before_run', 'after_run', 'both']).optional(),
     mcpPolicy: z.enum(['inherit', 'disabled']).optional(),
     pinnedSkills: z.array(z.string().trim().min(1).max(120)).max(12).optional(),
@@ -98,6 +103,7 @@ export const WorkflowRunCreateParams = lazyZodSchema(() =>
     roundIndex: z.number().int().min(1).max(1000).optional(),
     title: z.string().max(160).optional(),
     mode: z.enum(['dag_workflow']),
+    executionSpace: z.enum(['auto', 'direct_repo', 'isolated_copy']).optional(),
     orchestrationMode: z.enum(['plan', 'autonomous']).optional(),
     autonomousConfig: AutonomousConfigParam.nullable().optional(),
     repoPath: z.string().min(1).nullable().optional(),
@@ -292,7 +298,7 @@ export const WorkflowRunApplyResultParams = lazyZodSchema(() =>
 
 export const WorkflowEventsSubscribeParams = lazyZodSchema(() =>
   z.strictObject({
-    runId: LowercaseRunId,
+    runId: EventStreamTargetId,
     afterSeq: z.number().int().min(0).optional(),
     includeLogs: z.boolean().optional()
   })
@@ -300,6 +306,7 @@ export const WorkflowEventsSubscribeParams = lazyZodSchema(() =>
 
 const WorkflowTemplateNodeParam = lazyZodSchema(() =>
   z.strictObject({
+    nodeId: LowercaseNodeId.optional(),
     title: z.string().min(1).max(120),
     cliId: WorkflowCliIdEnum,
     model: z.string().max(80).nullable(),
@@ -309,9 +316,12 @@ const WorkflowTemplateNodeParam = lazyZodSchema(() =>
     workspacePolicy: z
       .enum(['isolated_worktree', 'readonly_base', 'ephemeral_dir', 'none'])
       .optional(),
+    sessionContinuity: z.enum(['continue_track', 'fresh']).optional(),
     approvalPolicy: z.enum(['auto', 'before_run', 'after_run', 'both']),
     mcpPolicy: z.enum(['inherit', 'disabled']).optional(),
-    pinnedSkills: z.array(z.string().trim().min(1).max(120)).max(12).optional()
+    pinnedSkills: z.array(z.string().trim().min(1).max(120)).max(12).optional(),
+    rejectTargetNodeId: z.string().max(120).nullable().optional(),
+    maxRejectRounds: z.number().int().min(1).max(10).optional()
   })
 )
 
@@ -349,6 +359,22 @@ export const WorkflowPlanGenerateParams = lazyZodSchema(() =>
       .string()
       .regex(/^[a-z0-9_-]{4,64}$/)
       .optional(),
+    blueprintId: z
+      .string()
+      .regex(/^[a-z][a-z0-9_-]{1,63}$/)
+      .optional(),
+    planKind: z.enum(['draft', 'adjust']).optional(),
+    draftMeta: z
+      .strictObject({
+        groupId: z
+          .string()
+          .regex(/^[a-z][a-z0-9_-]{1,63}$/)
+          .optional(),
+        name: z.string().max(120).optional(),
+        sortOrder: z.number().int().min(-100000).max(100000).optional(),
+        workspaceBinding: BlueprintWorkspaceBindingSchema.nullable().optional()
+      })
+      .optional(),
     prompt: z.string().trim().min(1).max(16_384),
     workspacePolicy: z.enum(['isolated_worktree', 'readonly_base', 'ephemeral_dir', 'none']),
     repoPath: z.string().min(1).nullable().optional(),
@@ -364,7 +390,18 @@ export const WorkflowPlanGenerateParams = lazyZodSchema(() =>
 
 export const WorkflowPlanCancelParams = lazyZodSchema(() =>
   z.strictObject({
-    requestId: z.string().trim().min(1).max(64)
+    planId: z.string().trim().min(1).max(64).optional(),
+    requestId: z.string().trim().min(1).max(64).optional()
+  })
+)
+
+export const WorkflowPlanGetStatusParams = lazyZodSchema(() =>
+  z.strictObject({
+    blueprintId: z
+      .string()
+      .regex(/^[a-z][a-z0-9_-]{1,63}$/)
+      .optional(),
+    planId: z.string().trim().min(1).max(64).optional()
   })
 )
 

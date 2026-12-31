@@ -1,11 +1,17 @@
 import type { StoreApi } from 'zustand'
 import type {
+  BlueprintNode,
+  WorkflowBlueprint,
   WorkflowErrorCode,
   WorkflowRunSnapshot
 } from '../../../../../shared/workflow/workflow-types'
 import { createIdempotencyKey, workflowRpcClient } from '../rpc/workflow-rpc-client'
 import { invalidateBlueprintRuns } from './orchestrator-blueprint-run-generation'
-import type { OrchestratorNotice, OrchestratorStore } from './orchestrator-types'
+import type {
+  OrchestratorNotice,
+  OrchestratorStore,
+  RecoverBlueprintNodeArgs
+} from './orchestrator-types'
 import { DRAFT_BLUEPRINT_ID } from '../utils/blueprint-distill'
 
 export const GATE_NOT_PERSISTED_MESSAGE = '放行没有写入，这条历史已失效，请直接删除该记录。'
@@ -62,7 +68,8 @@ export async function applyGateDecision(
   runId: string,
   nodeId: string,
   decision: 'approve' | 'reject',
-  comment?: string
+  comment?: string,
+  targetNodeId?: string
 ): Promise<boolean> {
   const { get, set, makeNotice } = deps
   for (const [blueprintId, runs] of Object.entries(get().blueprintRunsByBlueprintId)) {
@@ -80,6 +87,9 @@ export async function applyGateDecision(
       nodeId,
       decision,
       comment: comment?.trim() || undefined,
+      ...(decision === 'reject' && targetNodeId?.trim()
+        ? { targetNodeId: targetNodeId.trim() }
+        : {}),
       idempotencyKey: createIdempotencyKey('gate'),
       expectedRevision: runtime?.revision,
       expectedAttemptSeq: runtime?.attemptSeq
@@ -126,4 +136,93 @@ export async function applyGateDecision(
     void get().loadBlueprintRuns(blueprintId)
   }
   return true
+}
+
+export async function executeRecoverBlueprintNode(
+  deps: GateDeps,
+  args: RecoverBlueprintNodeArgs
+): Promise<boolean> {
+  const { get, set, makeNotice } = deps
+  const runtime = get().snapshotsByRunId[args.runId]?.snapshot.nodes.find(
+    (n) => n.nodeId === args.nodeId
+  )
+  const res = await workflowRpcClient.recoverBlueprintNode({
+    runId: args.runId,
+    nodeId: args.nodeId,
+    action: args.action,
+    ...(args.targetNodeId ? { targetNodeId: args.targetNodeId } : {}),
+    ...(args.promptOverride !== undefined ? { promptOverride: args.promptOverride } : {}),
+    ...(args.syncToBlueprint ? { syncToBlueprint: true } : {}),
+    ...(args.comment ? { comment: args.comment } : {}),
+    ...(args.clearSession ? { clearSession: true } : {}),
+    idempotencyKey: createIdempotencyKey('recover'),
+    expectedRevision: runtime?.revision,
+    expectedAttemptSeq: runtime?.attemptSeq
+  })
+  if (!res.ok) {
+    set({ notice: makeNotice('error', res.message, res.code) })
+    return false
+  }
+  await get().loadRunSnapshot(args.runId, { forceAuthoritative: true })
+  void get().loadNodeDetail(args.runId, args.nodeId)
+  if (res.data.blueprintUpdated) {
+    void get().refreshBlueprintCatalog()
+  }
+  const bpId = get().selectedBlueprintId
+  if (bpId && bpId !== DRAFT_BLUEPRINT_ID) {
+    void get().loadBlueprintRuns(bpId)
+  }
+  const label =
+    args.action === 'skip_node'
+      ? '已跳过当前节点并继续后续阶段'
+      : args.action === 'rollback_to_upstream'
+        ? '已退回指定上游节点重做'
+        : '已重新执行当前节点'
+  set({ notice: makeNotice('success', label) })
+  return true
+}
+
+export function deriveStalledNodeForRun(
+  snapshot: WorkflowRunSnapshot | null,
+  fallbackBlueprint: WorkflowBlueprint
+): {
+  runtime: WorkflowRunSnapshot['nodes'][number]
+  node: BlueprintNode
+  blueprint: WorkflowBlueprint
+} | null {
+  if (!snapshot) {
+    return null
+  }
+  const bp = snapshot.blueprintState?.blueprint ?? fallbackBlueprint
+  const breakerNodeId = snapshot.blueprintState?.circuitBreaker?.nodeId
+  const pendingInput = Boolean(snapshot.blueprintState?.pendingInput)
+  const runtime =
+    (breakerNodeId ? snapshot.nodes.find((n) => n.nodeId === breakerNodeId) : undefined) ??
+    snapshot.nodes.find((n) => n.status === 'Error' || (n.status === 'Paused' && !pendingInput))
+  if (!runtime) {
+    return null
+  }
+  const spec = bp.stages.flatMap((s) => s.nodes).find((n) => n.nodeId === runtime.nodeId)
+  return spec ? { runtime, node: spec, blueprint: bp } : null
+}
+
+export async function executeRestoreBuiltinBlueprints(deps: GateDeps): Promise<boolean> {
+  const { get, set, makeNotice } = deps
+  try {
+    await workflowRpcClient.restoreBuiltinBlueprints()
+  } catch (err) {
+    set({
+      notice: makeNotice('error', err instanceof Error ? err.message : '恢复内置示例模板失败')
+    })
+    return false
+  }
+  await get().refreshBlueprintCatalog()
+  const restored = get().blueprints.some((blueprint) => blueprint.isBuiltin)
+  set({
+    notice: makeNotice(
+      restored ? 'success' : 'error',
+      restored ? '已恢复内置示例模板' : '内置示例模板没有恢复，请重试'
+    )
+  })
+  return restored
 }

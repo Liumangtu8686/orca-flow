@@ -1,10 +1,26 @@
-import type { WorkspacePolicy } from '../../../../../shared/workflow/workflow-types'
+import type { ExecutionHostId } from '../../../../../shared/execution-host/execution-host'
+import type { FolderWorkspace } from '../../../../../shared/folder-workspaces/folder-workspace-types'
+import type { Repo } from '../../../../../shared/repository/repo-types'
+import type {
+  WorkflowRunSnapshot,
+  WorkspacePolicy
+} from '../../../../../shared/workflow/workflow-types'
+import { folderWorkspaceKey } from '../../../../../shared/workspace/identity/workspace-scope'
+import { selectRepoByIdForActiveWorkspace } from '@/store/repos/active-workspace-repository'
 
 export type ResolvedWorkspaceBinding = {
   workspacePolicy: WorkspacePolicy
   workspaceLabel: string
   repoPath: string
   baseRef: string
+}
+
+export type ActiveOrcaWorkspaceLookupState = {
+  repos: readonly Repo[]
+  activeRepoId: string | null
+  activeWorktreeId: string | null
+  activeWorkspaceExecutionHostId: ExecutionHostId | null
+  folderWorkspaces: readonly FolderWorkspace[]
 }
 
 export type RecentProjectOption = {
@@ -19,6 +35,62 @@ function basenameOfPath(rawPath: string): string {
   const cleaned = rawPath.replace(/[\\/]+$/, '')
   const parts = cleaned.split(/[\\/]/)
   return parts.at(-1) || cleaned
+}
+
+/** Resolves Orca main shell's currently active local project/folder workspace. */
+export function resolveActiveOrcaWorkspaceBinding(
+  state: ActiveOrcaWorkspaceLookupState
+): ResolvedWorkspaceBinding | null {
+  if (state.activeWorktreeId) {
+    const activeFolder = state.folderWorkspaces.find(
+      (fw) => folderWorkspaceKey(fw.id) === state.activeWorktreeId
+    )
+    if (activeFolder && !activeFolder.connectionId && activeFolder.folderPath.trim()) {
+      const folderPath = activeFolder.folderPath.trim()
+      return {
+        workspacePolicy: 'ephemeral_dir',
+        workspaceLabel: activeFolder.name.trim() || basenameOfPath(folderPath),
+        repoPath: folderPath,
+        baseRef: ''
+      }
+    }
+  }
+  const activeRepo = selectRepoByIdForActiveWorkspace(state, state.activeRepoId)
+  if (activeRepo && !activeRepo.hiddenAt && !activeRepo.connectionId && activeRepo.path.trim()) {
+    const repoPath = activeRepo.path.trim()
+    const isGit = activeRepo.kind !== 'folder'
+    return {
+      workspacePolicy: isGit ? 'isolated_worktree' : 'ephemeral_dir',
+      workspaceLabel: activeRepo.displayName.trim() || basenameOfPath(repoPath),
+      repoPath,
+      baseRef: isGit ? activeRepo.worktreeBaseRef?.trim() || 'HEAD' : ''
+    }
+  }
+  return null
+}
+
+/** Derives the authoritative top-header project binding for edit vs live/history views. */
+export function deriveHeaderWorkspaceBinding(
+  viewMode: 'edit' | 'run_live' | 'run_history',
+  snapshot: WorkflowRunSnapshot | null,
+  editBinding: ResolvedWorkspaceBinding
+): ResolvedWorkspaceBinding {
+  if (viewMode === 'edit' || !snapshot) {
+    return editBinding
+  }
+  const repoPath = snapshot.run.repoPath?.trim() ?? ''
+  if (!repoPath) {
+    return { workspacePolicy: 'none', workspaceLabel: '', repoPath: '', baseRef: 'HEAD' }
+  }
+  const isGit = snapshot.run.spec.nodes.some(
+    (n) => n.workspacePolicy === 'isolated_worktree' || n.workspacePolicy === 'readonly_base'
+  )
+  return {
+    workspacePolicy: isGit ? 'isolated_worktree' : 'ephemeral_dir',
+    workspaceLabel: basenameOfPath(repoPath),
+    repoPath,
+    baseRef: snapshot.run.baseRef ?? 'HEAD'
+  }
 }
 
 /** Auto-detects Git vs ordinary directory using Orca's native `window.api.projects.probeMemberPath`. */
@@ -86,6 +158,36 @@ export async function listOrcaRecentProjects(): Promise<RecentProjectOption[]> {
   } catch {
     return []
   }
+}
+
+export const UNBOUND_WORKSPACE_BINDING: ResolvedWorkspaceBinding = {
+  workspacePolicy: 'none',
+  workspaceLabel: '',
+  repoPath: '',
+  baseRef: 'HEAD'
+}
+
+export function normalizeBlueprintWorkspaceBinding(
+  binding: ResolvedWorkspaceBinding | null | undefined
+): ResolvedWorkspaceBinding | null {
+  if (!binding || binding.workspacePolicy === 'none' || !binding.repoPath.trim()) {
+    return null
+  }
+  const repoPath = binding.repoPath.trim()
+  return {
+    workspacePolicy: binding.workspacePolicy,
+    workspaceLabel: binding.workspaceLabel.trim() || basenameOfPath(repoPath),
+    repoPath,
+    baseRef: binding.baseRef
+  }
+}
+
+export function resolveBlueprintWorkspaceBinding(
+  blueprint: { workspaceBinding?: ResolvedWorkspaceBinding | null } | null | undefined
+): ResolvedWorkspaceBinding {
+  return (
+    normalizeBlueprintWorkspaceBinding(blueprint?.workspaceBinding) ?? UNBOUND_WORKSPACE_BINDING
+  )
 }
 
 export function formatWorkspaceChipText(

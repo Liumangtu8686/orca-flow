@@ -217,12 +217,36 @@ export function createGrokAdapter(): CliAdapter {
       const isReadonly = Boolean(
         req.plannerMode || req.workspacePolicy === 'readonly_base' || req.workspacePolicy === 'none'
       )
+      const resumeSessionId =
+        !req.plannerMode && req.resumeNativeSession && req.isFollowUpTurn
+          ? req.nativeSessionId?.trim() || null
+          : null
       const args = ['-p', '--output-format', 'stream-json', '--include-partial-messages']
       if (req.cwd) {
         args.push('--cwd', req.cwd)
       }
+      if (resumeSessionId) {
+        args.push('-r', resumeSessionId)
+      }
       args.push('--no-memory')
-      if (isReadonly) {
+      if (req.plannerMode) {
+        // Shrink allowlist to one tool then disallow it + MCP/subagent tools so planner has 0 tools and 1 turn.
+        args.push(
+          '--tools',
+          'read_file',
+          '--disallowed-tools',
+          'read_file,search_tool,use_tool,Agent',
+          '--deny',
+          'Read,Grep,Glob,Bash,Edit,Write,search_tool,use_tool,Agent',
+          '--permission-mode',
+          'default',
+          '--no-subagents',
+          '--no-plan',
+          '--disable-web-search',
+          '--max-turns',
+          '1'
+        )
+      } else if (isReadonly) {
         // Align with src/main/grok/grok-text-task.ts strict read-only tool filter.
         args.push(
           '--tools',
@@ -235,9 +259,6 @@ export function createGrokAdapter(): CliAdapter {
           'default',
           '--no-subagents'
         )
-        if (req.plannerMode) {
-          args.push('--disable-web-search')
-        }
       } else {
         args.push('--always-approve')
       }
@@ -252,7 +273,21 @@ export function createGrokAdapter(): CliAdapter {
       if (grokEffort) {
         args.push('--reasoning-effort', grokEffort)
       }
-      return { command: 'grok', args, stdinText: req.promptText }
+      return {
+        command: 'grok',
+        args,
+        stdinText: req.promptText,
+        ...(resumeSessionId ? { usesNativeSession: true } : {}),
+        ...(req.plannerMode
+          ? {
+              env: {
+                GROK_STORAGE_MODE: 'local',
+                ORCA_PANE_KEY: '',
+                ORCA_AGENT_PANE: ''
+              }
+            }
+          : {})
+      }
     },
     parseLine(stream, line) {
       return parseCursorStyleStreamJsonLine('Grok', stream, line)
@@ -270,9 +305,16 @@ export function createCursorAdapter(): CliAdapter {
       const isReadonly = Boolean(
         req.plannerMode || req.workspacePolicy === 'readonly_base' || req.workspacePolicy === 'none'
       )
+      const resumeSessionId =
+        !req.plannerMode && req.resumeNativeSession && req.isFollowUpTurn
+          ? req.nativeSessionId?.trim() || null
+          : null
       const args = ['-p', '--output-format', 'stream-json', '--trust']
       if (req.cwd) {
         args.push('--workspace', req.cwd)
+      }
+      if (resumeSessionId) {
+        args.push('--resume', resumeSessionId)
       }
       if (isReadonly) {
         args.push('--mode', 'ask')
@@ -297,7 +339,12 @@ export function createCursorAdapter(): CliAdapter {
       }
       // On Windows, @orca/process-host only resolves .cmd shims when the explicit .cmd suffix is passed.
       const command = process.platform === 'win32' ? 'cursor-agent.cmd' : 'cursor-agent'
-      return { command, args, stdinText: req.promptText }
+      return {
+        command,
+        args,
+        stdinText: req.promptText,
+        ...(resumeSessionId ? { usesNativeSession: true } : {})
+      }
     },
     parseLine(stream, line) {
       return parseCursorStyleStreamJsonLine('Cursor', stream, line)

@@ -42,9 +42,10 @@ export function prepareBlueprintStage(
   while (state.stageIndex < state.blueprint.stages.length) {
     const stage = state.blueprint.stages[state.stageIndex]
     if (
-      !stage.nodes.every(
-        (spec) => nodes.find((node) => node.nodeId === spec.nodeId)?.status === 'Done'
-      )
+      !stage.nodes.every((spec) => {
+        const status = nodes.find((node) => node.nodeId === spec.nodeId)?.status
+        return status === 'Done' || status === 'Skipped'
+      })
     ) {
       break
     }
@@ -135,34 +136,38 @@ export function requestBlueprintReject(
   node: NodeRuntimeRecord,
   reason: string,
   now: string,
-  events: WorkflowEventRecord[]
+  events: WorkflowEventRecord[],
+  opts: { targetNodeIdOverride?: string; bypassLoopLimit?: boolean } = {}
 ): boolean {
   const state = run.blueprintState
   const spec = state?.blueprint.stages
     .flatMap((stage) => stage.nodes)
     .find((candidate) => candidate.nodeId === node.nodeId)
+  const targetNodeId = opts.targetNodeIdOverride?.trim() || spec?.rejectPolicy?.targetNodeId
   if (
     !state ||
-    !spec?.rejectPolicy ||
+    !spec ||
+    !targetNodeId ||
     state.pendingReject ||
     state.circuitBreaker ||
     run.state === 'Cancelled'
   ) {
     return false
   }
-  const key = `${node.nodeId}:${spec.rejectPolicy.targetNodeId}`
+  const key = `${node.nodeId}:${targetNodeId}`
+  const maxLoops = spec.rejectPolicy?.maxLoops ?? 2
   const count = state.rejectCounts[key] ?? 0
   const previousStatus = node.status
   const cleanedReason = cleanStructuredStreamText(reason).slice(0, 8192) || 'Node rejected'
-  if (count >= spec.rejectPolicy.maxLoops && spec.nodeKind !== 'human_gate') {
-    sealComplianceBlock(engine, run, node, cleanedReason, spec.rejectPolicy.maxLoops, now, events)
+  if (!opts.bypassLoopLimit && count >= maxLoops && spec.nodeKind !== 'human_gate') {
+    sealComplianceBlock(engine, run, node, cleanedReason, maxLoops, now, events)
     return true
   }
   state.transitioning = true
-  if (count >= spec.rejectPolicy.maxLoops) {
+  if (!opts.bypassLoopLimit && count >= maxLoops) {
     state.circuitBreaker = {
       nodeId: node.nodeId,
-      reason: `Reject limit (${spec.rejectPolicy.maxLoops}) reached: ${cleanedReason}`,
+      reason: `Reject limit (${maxLoops}) reached: ${cleanedReason}`,
       createdAt: now
     }
     node.status = 'WaitingApproval'
@@ -172,7 +177,7 @@ export function requestBlueprintReject(
     const rejection = {
       loopIndex: count + 1,
       fromNodeId: node.nodeId,
-      toNodeId: spec.rejectPolicy.targetNodeId,
+      toNodeId: targetNodeId,
       reason: cleanedReason,
       triggeredBy:
         spec.nodeKind === 'shell'

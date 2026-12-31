@@ -103,7 +103,10 @@ export function createBlueprintEditActions({
   | 'previewAdjustBlueprintWithAi'
   | 'applyBlueprintAiPreview'
   | 'clearBlueprintAiPreview'
+  | 'clearBlueprintAiPlanTask'
   | 'cancelBlueprintAiPlan'
+  | 'rehydrateBlueprintPlanStatuses'
+  | 'detachBlueprintPlanStreams'
   | 'updateBlueprintNode'
   | 'updateBlueprintDefinition'
 > {
@@ -203,6 +206,9 @@ export function createBlueprintEditActions({
           groupId: draft.groupId || UNGROUPED_BLUEPRINT_GROUP_ID,
           name: uniqueName,
           description: draft.description,
+          ...(draft.workspaceBinding !== undefined
+            ? { workspaceBinding: draft.workspaceBinding }
+            : {}),
           sortOrder: draft.sortOrder,
           inputs: draft.inputs.length > 0 ? draft.inputs : DEFAULT_BLUEPRINT_INPUTS,
           stages: [newStage]

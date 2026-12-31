@@ -22,6 +22,8 @@ export type WorkflowCliId =
 export type WorkflowEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | null
 export type WorkflowNodeRole = 'executor' | 'reviewer' | 'aggregator'
 export type WorkspacePolicy = 'isolated_worktree' | 'readonly_base' | 'ephemeral_dir' | 'none'
+export type WorkflowExecutionSpace = 'auto' | 'direct_repo' | 'isolated_copy'
+export type NodeSessionContinuity = 'continue_track' | 'fresh'
 export type ApprovalPolicy = 'auto' | 'before_run' | 'after_run' | 'both'
 export type NodeMcpPolicy = 'inherit' | 'disabled'
 export type EdgeKind = 'data_and_order' | 'order_only'
@@ -106,6 +108,7 @@ export type WorkflowNodeSpec = {
   prompt: string
   role: WorkflowNodeRole
   workspacePolicy: WorkspacePolicy
+  sessionContinuity?: NodeSessionContinuity
   approvalPolicy: ApprovalPolicy
   mcpPolicy?: NodeMcpPolicy
   pinnedSkills?: string[]
@@ -143,6 +146,7 @@ export type WorkflowSessionSpec = {
   roundIndex?: number
   title: string
   mode: WorkflowMode
+  executionSpace?: WorkflowExecutionSpace
   orchestrationMode?: OrchestrationMode
   autonomousConfig?: AutonomousCoordinatorConfig | null
   repoPath: string | null
@@ -356,6 +360,8 @@ export type WorkflowEventType =
   | 'node.injection_applied'
   | 'node.artifact_ready'
   | 'node.log_chunk'
+  | 'plan.status_changed'
+  | 'plan.log_chunk'
   | 'run.lifecycle'
   | 'run.board_updated'
   | 'autonomous.state_changed'
@@ -456,6 +462,15 @@ export type {
 export type {
   TemplateEdgeTransferMode,
   WorkflowDraftPlanResult,
+  WorkflowPlanGetStatusResult,
+  WorkflowPlanKind,
+  WorkflowPlanLogEntry,
+  WorkflowPlanLogEventPayload,
+  WorkflowPlanLogStream,
+  WorkflowPlanStartResult,
+  WorkflowPlanStatusEventPayload,
+  WorkflowPlanTaskSnapshot,
+  WorkflowPlanTaskStatus,
   WorkflowPlannerModelPref,
   WorkflowPlannerPrefsResult,
   WorkflowSkillListResult,
@@ -499,9 +514,13 @@ export type {
   BlueprintRejectPolicy,
   BlueprintRuntimeState,
   BlueprintStage,
+  BlueprintWorkspaceBinding,
   WorkflowBlueprint,
   WorkflowBlueprintDefinition,
   WorkflowBlueprintGroup,
+  WorkflowBlueprintRecoverAction,
+  WorkflowBlueprintRecoverParams,
+  WorkflowBlueprintRecoverResult,
   WorkflowBlueprintRunParams,
   WorkflowGateDecideParams,
   WorkflowGateDecideResult,

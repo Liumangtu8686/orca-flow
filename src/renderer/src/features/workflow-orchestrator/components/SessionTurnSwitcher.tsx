@@ -8,6 +8,7 @@ const PHASE_DOT: Record<SessionPhase, string> = {
   RUNNING: 'orca-orch-vital-running',
   WAITING_INPUT: 'bg-[#F59E0B]',
   WAITING_GATE: 'orca-orch-vital-warn',
+  STALLED: 'bg-[#F59E0B]',
   COMPLETED: 'bg-[#10B981]',
   FAILED: 'bg-[#EF4444]',
   BLOCKED: 'bg-[#EF4444]',

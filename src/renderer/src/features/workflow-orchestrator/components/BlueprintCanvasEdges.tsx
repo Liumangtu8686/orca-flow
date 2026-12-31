@@ -122,54 +122,60 @@ export function BlueprintCanvasEdges({
         })}
         {layout.feedbackBus ? (
           <g data-testid="blueprint-feedback-track">
-            {layout.feedbackBus.drops.map((drop) => {
-              const triggered = triggeredDropIds.has(drop.fromNodeId)
-              const activeNow =
-                viewMode === 'run_live' && activeReject?.fromNodeId === drop.fromNodeId
+            {layout.feedbackBus.lanes.map((lane) => {
+              const laneTriggered =
+                triggeredTargetIds.has(lane.targetNodeId) ||
+                lane.drops.some((drop) => triggeredDropIds.has(drop.fromNodeId))
+              const laneActive =
+                viewMode === 'run_live' && activeReject?.toNodeId === lane.targetNodeId
               return (
-                <line
-                  key={`drop_${drop.fromNodeId}`}
-                  x1={drop.x}
-                  y1={drop.fromY}
-                  x2={drop.x}
-                  y2={drop.busY}
-                  stroke={triggered ? '#F87171' : 'rgba(255,255,255,0.2)'}
-                  strokeWidth={triggered ? 2.2 : 1.4}
-                  strokeDasharray="5 4"
-                  className={activeNow ? 'orca-feedback-bus-active' : undefined}
-                />
-              )
-            })}
-            <line
-              data-testid="blueprint-feedback-trunk"
-              x1={layout.feedbackBus.minX}
-              y1={layout.feedbackBus.busY}
-              x2={layout.feedbackBus.maxX}
-              y2={layout.feedbackBus.busY}
-              stroke={hasTriggeredReject ? '#F87171' : 'rgba(255,255,255,0.22)'}
-              strokeWidth={hasTriggeredReject ? 2.2 : 1.5}
-              strokeDasharray="6 4"
-              className={
-                viewMode === 'run_live' && activeReject ? 'orca-feedback-bus-active' : undefined
-              }
-            />
-            {layout.feedbackBus.risers.map((riser) => {
-              const triggered = triggeredTargetIds.has(riser.targetNodeId)
-              const activeNow =
-                viewMode === 'run_live' && activeReject?.toNodeId === riser.targetNodeId
-              return (
-                <line
-                  key={`riser_${riser.targetNodeId}`}
-                  x1={riser.x}
-                  y1={riser.busY}
-                  x2={riser.x}
-                  y2={riser.toY + 4}
-                  stroke={triggered ? '#F87171' : 'rgba(255,255,255,0.22)'}
-                  strokeWidth={triggered ? 2.2 : 1.5}
-                  strokeDasharray="5 4"
-                  markerEnd={triggered ? 'url(#orca-arrow-red)' : 'url(#orca-arrow-neutral)'}
-                  className={activeNow ? 'orca-feedback-bus-active' : undefined}
-                />
+                <g
+                  key={`lane_${lane.targetNodeId}`}
+                  data-testid={`blueprint-reject-lane-${lane.targetNodeId}`}
+                >
+                  {lane.drops.map((drop) => {
+                    const triggered = triggeredDropIds.has(drop.fromNodeId)
+                    const activeNow =
+                      viewMode === 'run_live' && activeReject?.fromNodeId === drop.fromNodeId
+                    return (
+                      <line
+                        key={`drop_${drop.fromNodeId}`}
+                        data-testid={`blueprint-reject-edge-${drop.fromNodeId}-${drop.targetNodeId}`}
+                        x1={drop.x}
+                        y1={drop.fromY}
+                        x2={drop.x}
+                        y2={lane.laneY}
+                        stroke={triggered ? '#EF4444' : 'rgba(248,113,113,0.72)'}
+                        strokeWidth={triggered ? 2.2 : 1.5}
+                        strokeDasharray="5 4"
+                        className={activeNow ? 'orca-feedback-bus-active' : undefined}
+                      />
+                    )
+                  })}
+                  <line
+                    data-testid="blueprint-feedback-trunk"
+                    x1={lane.minX}
+                    y1={lane.laneY}
+                    x2={lane.maxX}
+                    y2={lane.laneY}
+                    stroke={laneTriggered ? '#EF4444' : 'rgba(248,113,113,0.72)'}
+                    strokeWidth={laneTriggered ? 2.2 : 1.5}
+                    strokeDasharray="6 4"
+                    className={laneActive ? 'orca-feedback-bus-active' : undefined}
+                  />
+                  <line
+                    key={`riser_${lane.targetNodeId}`}
+                    x1={lane.riserX}
+                    y1={lane.laneY}
+                    x2={lane.riserX}
+                    y2={lane.toY + 4}
+                    stroke={laneTriggered ? '#EF4444' : 'rgba(248,113,113,0.78)'}
+                    strokeWidth={laneTriggered ? 2.2 : 1.6}
+                    strokeDasharray="5 4"
+                    markerEnd="url(#orca-arrow-red)"
+                    className={laneActive ? 'orca-feedback-bus-active' : undefined}
+                  />
+                </g>
               )
             })}
           </g>

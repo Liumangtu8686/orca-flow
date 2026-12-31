@@ -8,11 +8,30 @@ import {
   type SessionTurnRef
 } from '../../../../../shared/workflow/session-model'
 import type {
+  BlueprintNode,
+  NodeRuntimeRecord,
   WorkflowBlueprint,
   WorkflowRunListItem,
   WorkflowRunSnapshot
 } from '../../../../../shared/workflow/workflow-types'
 import type { BlueprintCanvasViewMode } from './blueprint-canvas-layout'
+
+export function deriveWaitingGateNodes(
+  snapshot: WorkflowRunSnapshot | null,
+  fallbackBlueprint: WorkflowBlueprint | null
+): { runtime: NodeRuntimeRecord; node: BlueprintNode }[] {
+  if (!snapshot || !fallbackBlueprint) {
+    return []
+  }
+  const bp = snapshot.blueprintState?.blueprint ?? fallbackBlueprint
+  const nodeById = new Map(bp.stages.flatMap((s) => s.nodes.map((n) => [n.nodeId, n])))
+  return snapshot.nodes
+    .filter((r) => r.status === 'WaitingApproval' && r.approvalPhase === null)
+    .map((r) => ({ runtime: r, node: nodeById.get(r.nodeId) }))
+    .filter((item): item is { runtime: NodeRuntimeRecord; node: BlueprintNode } =>
+      Boolean(item.node)
+    )
+}
 
 export function sessionTurnsFor(
   snapshot: WorkflowRunSnapshot | null,
@@ -67,6 +86,24 @@ export function sessionCommandFor(args: {
   })
 }
 
+export function deriveGateUpstreamNodes(
+  snapshot: WorkflowRunSnapshot | null,
+  fallbackBlueprint: WorkflowBlueprint,
+  gateNodeId: string | null | undefined
+): { nodeId: string; title: string }[] {
+  if (!snapshot || !gateNodeId) {
+    return []
+  }
+  const bp = snapshot.blueprintState?.blueprint ?? fallbackBlueprint
+  const gateStageIdx = bp.stages.findIndex((s) => s.nodes.some((n) => n.nodeId === gateNodeId))
+  if (gateStageIdx <= 0) {
+    return []
+  }
+  return bp.stages
+    .slice(0, gateStageIdx)
+    .flatMap((s) => s.nodes.map((n) => ({ nodeId: n.nodeId, title: n.title })))
+}
+
 export function latestSessionRunId(turns: readonly SessionTurnRef[]): string | null {
   return latestTurn(turns)?.runId ?? null
 }
@@ -77,6 +114,7 @@ export function isLiveSessionRun(item: WorkflowRunListItem): boolean {
     phase === 'RUNNING' ||
     phase === 'WAITING_INPUT' ||
     phase === 'WAITING_GATE' ||
+    phase === 'STALLED' ||
     phase === 'BLOCKED' ||
     phase === 'FAILED'
   )
@@ -136,4 +174,27 @@ export function sessionFollowUp(args: {
         ? { replyToRunId: args.snapshot.run.runId }
         : { continueFromRunId: args.snapshot.run.runId }
   }
+}
+
+export function buildBlueprintDispatchInputs(args: {
+  blueprint: WorkflowBlueprint
+  taskText: string
+  extraInputs: Record<string, string>
+  workspacePolicy: string
+  repoPath: string
+  primaryFieldKey?: string
+}): { inputs: Record<string, string>; repoPath: string | null } {
+  const repoPath =
+    args.workspacePolicy !== 'none' && args.repoPath.trim() ? args.repoPath.trim() : null
+  const nextInputs: Record<string, string> = {}
+  for (const field of args.blueprint.inputs) {
+    if (field.kind === 'directory') {
+      nextInputs[field.key] = repoPath ?? ''
+    } else if (args.primaryFieldKey && field.key === args.primaryFieldKey) {
+      nextInputs[field.key] = args.taskText
+    } else {
+      nextInputs[field.key] = args.extraInputs[field.key] ?? field.defaultValue ?? ''
+    }
+  }
+  return { inputs: nextInputs, repoPath }
 }

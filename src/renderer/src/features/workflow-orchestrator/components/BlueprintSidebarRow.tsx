@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { FolderInput, MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
+import { FolderInput, Loader2, MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
 import { cn } from '@/lib/class-names'
 import { isImeOwnedKeyboardEvent } from '@/lib/text-input/ime/ime-composition-keyboard-event'
 import {
@@ -23,6 +23,7 @@ type BlueprintSidebarRowProps = {
   bp: WorkflowBlueprint
   active: boolean
   isDraft?: boolean
+  isGenerating?: boolean
   groups: WorkflowBlueprintGroup[]
   onSelect: () => void
   onRename: (nextName: string) => Promise<boolean>
@@ -35,6 +36,7 @@ export function BlueprintSidebarRow({
   bp,
   active,
   isDraft = false,
+  isGenerating = false,
   groups,
   onSelect,
   onRename,
@@ -139,13 +141,37 @@ export function BlueprintSidebarRow({
           className="flex min-w-0 flex-1 items-center gap-1.5 px-3 py-2 text-left"
         >
           <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium">{bp.name}</span>
-          {isDraft ? (
+          {isGenerating ? (
+            <span
+              data-testid={`blueprint-item-generating-${bp.blueprintId}`}
+              className="inline-flex shrink-0 items-center gap-1 rounded bg-[#10B981]/15 px-1.5 py-0.5 text-[10px] font-medium text-[#34D399]"
+            >
+              <Loader2 size={9} className="animate-spin" aria-hidden />
+              <span>生成中</span>
+            </span>
+          ) : isDraft ? (
             <span className="shrink-0 rounded bg-white/[0.08] px-1.5 py-0.2 text-[10px] text-[#A1A1AA]">
               草稿
             </span>
           ) : null}
         </button>
       )}
+
+      {!renaming && isDraft ? (
+        <button
+          type="button"
+          data-testid={`blueprint-draft-discard-${bp.blueprintId}`}
+          aria-label="删除草稿"
+          title="删除草稿"
+          onClick={(event) => {
+            event.stopPropagation()
+            void onDelete()
+          }}
+          className="mr-1 hidden shrink-0 rounded p-1 text-[#71717A] transition-colors hover:bg-[#EF4444]/15 hover:text-[#FCA5A5] group-hover:inline-flex"
+        >
+          <Trash2 size={12} aria-hidden />
+        </button>
+      ) : null}
 
       {!renaming && !isDraft ? (
         <div ref={menuRef} className="relative mr-1 shrink-0">

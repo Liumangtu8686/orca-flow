@@ -5,7 +5,15 @@ import { saveBlueprintState } from './blueprint-scheduler'
 export async function recoverBlueprintRuns(engine: WorkflowEngine): Promise<void> {
   for (const run of engine.db.listRuns()) {
     const state = run.blueprintState
-    if (!state || run.state === 'Cancelled' || run.state === 'Completed') {
+    if (
+      !state ||
+      run.state === 'Cancelled' ||
+      run.state === 'Completed' ||
+      run.state === 'Paused' ||
+      run.state === 'Blocked' ||
+      state.sessionHold === 'stalled' ||
+      state.sessionHold === 'blocked'
+    ) {
       continue
     }
     if (state.pendingReject || state.transitioning) {
@@ -17,15 +25,21 @@ export async function recoverBlueprintRuns(engine: WorkflowEngine): Promise<void
             state.pendingReject?.fromNodeId ??
             state.circuitBreaker?.nodeId ??
             run.spec.nodes[0].nodeId,
-          reason:
-            'Process teardown was interrupted by runtime restart; cancel this run before retrying.',
+          reason: '应用重启导致退回操作中断，已停滞等待人工处理。',
           createdAt: now
         }
+        state.sessionHold = 'stalled'
         const node = engine.db.getNode(run.runId, state.circuitBreaker.nodeId)!
         const previous = node.status
-        node.status = 'WaitingApproval'
+        node.status = 'Error'
+        node.approvalPhase = null
         node.activeExecutionId = null
         node.pendingRunIntent = 'none'
+        node.lastError = {
+          code: 'RUNTIME_RESTART_INTERRUPTED',
+          message: state.circuitBreaker.reason,
+          recoverable: true
+        }
         state.pendingReject = null
         state.transitioning = false
         engine.recordStatusTransition(
@@ -36,10 +50,17 @@ export async function recoverBlueprintRuns(engine: WorkflowEngine): Promise<void
           events
         )
         saveBlueprintState(engine, run.runId, state, now, events)
+        engine.db.updateRunState(run.runId, 'Paused', now)
+        events.push(engine.db.appendEvent(run.runId, 'run.lifecycle', { state: 'Paused' }, now))
       })
       engine.broadcastEvents(events)
+      continue
     }
-    if (!engine.db.listNodes(run.runId).some((node) => node.status === 'Error')) {
+    if (
+      !engine.db
+        .listNodes(run.runId)
+        .some((node) => node.status === 'Error' || node.status === 'Paused')
+    ) {
       await engine.pumpScheduler(run.runId)
     }
   }

@@ -6,6 +6,7 @@ import { decidePromotion, isMediaArtifactPath, nextConflictName } from './promot
 import { probeFileStream } from './sandbox-context-collector'
 import { discardSandboxTree } from './sandbox-gc'
 import { moveFilePreferRename } from './sandbox-placement'
+import { isSameDirectoryPath } from './workspace-track'
 
 const MAX_PROMOTE_FILES = 4000
 const MAX_PROMOTE_FILE_BYTES = 512 * 1024 * 1024
@@ -67,7 +68,7 @@ export async function promoteRunSandboxes(args: {
   const parts: SandboxPromotionPart[] = []
   const budget: PromoteBudget = { files: 0, bytes: 0 }
   for (const node of args.nodes) {
-    if (resolve(node.sandboxDir) === resolve(args.targetDir)) {
+    if (isSameDirectoryPath(node.sandboxDir, args.targetDir)) {
       continue
     }
     try {
@@ -185,7 +186,7 @@ export async function finishEphemeralPromotion(
   args: Parameters<typeof promoteEphemeralWorkspace>[0]
 ): Promise<WorkspacePromotion> {
   const result = await promoteEphemeralWorkspace(args)
-  if (!result.retainSandbox && resolve(args.ephemeralDir) !== resolve(args.targetDir)) {
+  if (!result.retainSandbox && !isSameDirectoryPath(args.ephemeralDir, args.targetDir)) {
     await discardSandboxTree(args.ephemeralDir)
   }
   return result

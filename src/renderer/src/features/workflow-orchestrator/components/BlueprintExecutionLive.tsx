@@ -17,6 +17,7 @@ import { stripCliStartupNoiseChunks } from '../../../../../shared/workflow/cli-s
 import type {
   BlueprintNode,
   NodeRuntimeRecord,
+  WorkflowBlueprint,
   WorkflowNodeDetailResult,
   WorkflowRunSnapshot
 } from '../../../../../shared/workflow/workflow-types'
@@ -24,6 +25,7 @@ import { deriveSessionPhase } from '../../../../../shared/workflow/session-model
 import { resolveMediaDirectory, resolvePreviewPlacement } from '../utils/artifact-preview-policy'
 import { mergeHistoryRounds } from '../utils/blueprint-history-rounds'
 import { ArtifactPreviewPane } from './artifact-preview/ArtifactPreviewPane'
+import { BlueprintStallRescueBar, type StallRescuePayload } from './BlueprintStallRescueBar'
 import { ExecutionProcessDisclosure } from './ExecutionProcessDisclosure'
 import { formatDurationMs, nodeStatusLabel } from './status-helpers'
 import { useLiveClock } from './use-live-clock'
@@ -32,21 +34,27 @@ import { useStepActivity } from './use-step-activity'
 const EMPTY_CHUNKS: readonly string[] = []
 
 type BlueprintExecutionLiveProps = {
+  blueprint?: WorkflowBlueprint | null
   node: BlueprintNode
   snapshot: WorkflowRunSnapshot | null
   runtime?: NodeRuntimeRecord
   detail?: WorkflowNodeDetailResult
   liveChunks?: readonly string[]
   historyReplay?: boolean
+  recoverBusy?: boolean
+  onRecoverNode?: (payload: StallRescuePayload) => Promise<boolean> | void
 }
 
 export function BlueprintExecutionLive({
+  blueprint,
   node,
   snapshot,
   runtime,
   detail,
   liveChunks = EMPTY_CHUNKS,
-  historyReplay = false
+  historyReplay = false,
+  recoverBusy = false,
+  onRecoverNode
 }: BlueprintExecutionLiveProps): React.JSX.Element {
   const bpState = snapshot?.blueprintState ?? null
   const attempts = preferAttemptList(
@@ -160,8 +168,29 @@ export function BlueprintExecutionLive({
     )
   }
 
+  const activeBlueprint = bpState?.blueprint ?? blueprint ?? null
+  const showStallRescue = Boolean(
+    activeBlueprint &&
+    !historyReplay &&
+    onRecoverNode &&
+    (runtime?.status === 'Error' ||
+      (runtime?.status === 'Paused' && !bpState?.pendingInput) ||
+      bpState?.circuitBreaker?.nodeId === node.nodeId)
+  )
+
   return (
     <div data-testid="blueprint-node-live-panel" className="flex min-h-0 flex-1 flex-col gap-3">
+      {showStallRescue && activeBlueprint && onRecoverNode ? (
+        <BlueprintStallRescueBar
+          key={`drawer_rescue_${snapshot.run.runId}_${node.nodeId}_${runtime?.revision ?? 0}`}
+          blueprint={activeBlueprint}
+          node={node}
+          runtime={runtime}
+          busy={recoverBusy}
+          variant="drawer"
+          onRecover={onRecoverNode}
+        />
+      ) : null}
       <div className="scrollbar-sleek flex max-h-[42%] shrink-0 flex-col gap-3 overflow-auto">
         {verdict ? (
           <div
@@ -174,7 +203,11 @@ export function BlueprintExecutionLive({
                   : 'inline-flex w-fit items-center rounded-full bg-[#EF4444]/15 px-2.5 py-1 text-xs font-semibold text-[#FCA5A5]'
             }
           >
-            VERDICT: {verdict}
+            {verdict === 'PASS'
+              ? '审阅通过'
+              : verdict === 'NEEDS_INPUT'
+                ? '需补充信息'
+                : '需修改重来'}
           </div>
         ) : null}
         <div className="flex flex-nowrap items-center gap-x-3 overflow-hidden rounded-xl border border-white/[0.08] bg-[#141416] px-3 py-2 text-[11px] text-[#A1A1AA]">

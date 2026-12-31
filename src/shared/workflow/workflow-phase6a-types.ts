@@ -1,8 +1,10 @@
 import type {
   ArtifactSnapshotEntry,
   ExpectedArtifactSpec,
+  NodeSessionContinuity,
   WorkflowCliId,
   WorkflowEffort,
+  WorkflowExecutionSpace,
   WorkspacePolicy
 } from './workflow-types'
 
@@ -35,6 +37,7 @@ export type BlueprintNode = BlueprintNodeBase &
         effort: WorkflowEffort
         prompt: string
         readonly: boolean
+        sessionContinuity?: NodeSessionContinuity
         workspacePolicy?: WorkspacePolicy
       }
     | {
@@ -54,10 +57,18 @@ export type WorkflowBlueprintGroup = {
   createdAt: string
   updatedAt: string
 }
+export type BlueprintWorkspaceBinding = {
+  workspacePolicy: WorkspacePolicy
+  workspaceLabel: string
+  repoPath: string
+  baseRef: string
+}
 export type WorkflowBlueprintDefinition = {
   groupId: string
   name: string
   description: string
+  executionSpace?: WorkflowExecutionSpace
+  workspaceBinding?: BlueprintWorkspaceBinding | null
   inputs: BlueprintInput[]
   stages: BlueprintStage[]
   sortOrder: number
@@ -130,9 +141,10 @@ export type BlueprintRuntimeState = {
   workspaceTrack?: 'isolated' | 'direct'
   outputPromotion?: BlueprintOutputPromotion
   pendingInput?: BlueprintPendingInput | null
-  sessionHold?: 'blocked' | null
+  sessionHold?: 'blocked' | 'stalled' | null
   blockedIntent?: string | null
   rollingContext?: string | null
+  freshSessionNodes?: Record<string, boolean>
 }
 export type WorkflowBlueprintRunParams = {
   blueprintId: string
@@ -148,6 +160,7 @@ export type WorkflowGateDecideParams = {
   nodeId: string
   decision: 'approve' | 'reject'
   comment?: string
+  targetNodeId?: string
   idempotencyKey: string
   expectedRevision?: number
   expectedAttemptSeq?: number
@@ -155,4 +168,23 @@ export type WorkflowGateDecideParams = {
 export type WorkflowGateDecideResult = {
   decision: 'approve' | 'reject'
   blueprintState: BlueprintRuntimeState
+}
+export type WorkflowBlueprintRecoverAction = 'rerun_node' | 'skip_node' | 'rollback_to_upstream'
+export type WorkflowBlueprintRecoverParams = {
+  runId: string
+  nodeId: string
+  action: WorkflowBlueprintRecoverAction
+  targetNodeId?: string
+  promptOverride?: string
+  syncToBlueprint?: boolean
+  comment?: string
+  clearSession?: boolean
+  idempotencyKey: string
+  expectedRevision?: number
+  expectedAttemptSeq?: number
+}
+export type WorkflowBlueprintRecoverResult = {
+  action: WorkflowBlueprintRecoverAction
+  snapshot?: unknown
+  blueprintUpdated?: boolean
 }

@@ -1,15 +1,103 @@
-import React, { useMemo } from 'react'
-import { Loader2, Sparkles, X } from 'lucide-react'
-import { useWorkflowOrchestratorStore } from '../store/orchestrator-store'
-import type { BlueprintAiPreview } from '../store/orchestrator-types'
+import React, { useMemo, useState } from 'react'
+import { Sparkles, X } from 'lucide-react'
+import type {
+  BlueprintInput,
+  BlueprintNode,
+  WorkflowBlueprint
+} from '../../../../../shared/workflow/workflow-types'
+import {
+  useWorkflowOrchestratorStore,
+  withInitialAttachmentRefs
+} from '../store/orchestrator-store'
+import type {
+  BlueprintAiPlanTaskState,
+  BlueprintAiPreview,
+  DraftAttachment
+} from '../store/orchestrator-types'
+import { mergeAttachments } from '../utils/attachment-picker'
 import { pickDefaultAiTarget } from '../utils/blueprint-distill'
+import { buildBlueprintDispatchInputs } from '../utils/session-chrome'
+import type { ResolvedWorkspaceBinding } from '../utils/workspace-probe'
+import { BlueprintPlanProgressPanel } from './BlueprintPlanProgressPanel'
+import { ComposerCapsule } from './ComposerCapsule'
 import { ModelEffortPopover } from './ModelEffortPopover'
 import { cliDisplayName } from './status-helpers'
+
+export function findBlueprintNodeEntry(
+  bp: WorkflowBlueprint,
+  nodeId: string | null
+): { node: BlueprintNode; stageIndex: number; stageId: string } | null {
+  if (!nodeId) {
+    return null
+  }
+  for (let i = 0; i < bp.stages.length; i += 1) {
+    const found = bp.stages[i]!.nodes.find((n) => n.nodeId === nodeId)
+    if (found) {
+      return { node: found, stageIndex: i, stageId: bp.stages[i]!.stageId }
+    }
+  }
+  return null
+}
+
+export function BlueprintWorkspaceEmptySelection({
+  onCreateDraft
+}: {
+  onCreateDraft: () => void
+}): React.JSX.Element {
+  return (
+    <div
+      data-testid="blueprint-workspace-empty"
+      className="orca-blueprint-dot-grid flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-xs text-[#71717A]"
+    >
+      <div className="text-sm font-medium text-[#D4D4D8]">请选择或新建一个工作模式</div>
+      <div className="max-w-sm">
+        选中左侧任意工作模式进入编排画布，或直接新建空白工作模式让 AI 帮你起草
+      </div>
+      <button
+        type="button"
+        data-testid="blueprint-empty-create-btn"
+        onClick={onCreateDraft}
+        className="mt-1 inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#10B981] px-3.5 text-xs font-semibold text-[#052E20] transition-colors hover:bg-[#34D399]"
+      >
+        <span>新建工作模式</span>
+      </button>
+    </div>
+  )
+}
+
+export function BlueprintExtraInputFields({
+  fields,
+  values,
+  onChange
+}: {
+  fields: readonly BlueprintInput[]
+  values: Record<string, string>
+  onChange: (key: string, value: string) => void
+}): React.JSX.Element {
+  return (
+    <div className="flex flex-wrap gap-2">
+      {fields.map((field) => (
+        <label key={field.key} className="flex min-w-[180px] flex-1 flex-col gap-0.5">
+          <span className="text-[10.5px] text-[#71717A]">{field.label}</span>
+          <input
+            type="text"
+            data-testid={`blueprint-extra-input-${field.key}`}
+            value={values[field.key] ?? field.defaultValue ?? ''}
+            onChange={(e) => onChange(field.key, e.target.value)}
+            placeholder={field.placeholder ?? `填写${field.label}…`}
+            className="h-7 rounded-md border border-white/[0.08] bg-[#0B0B0D] px-2 text-xs text-[#F4F4F5] placeholder:text-[#52525B] focus:border-[#10B981]/60 focus:outline-none"
+          />
+        </label>
+      ))}
+    </div>
+  )
+}
 
 type AiAdjustPopoverProps = {
   adjustPrompt: string
   onChangePrompt: (val: string) => void
   isAiAdjusting: boolean
+  aiPlanTask: BlueprintAiPlanTaskState | null
   activePreview: BlueprintAiPreview | null
   onSubmitAdjust: () => void
   onCancelAdjust: () => void
@@ -22,6 +110,7 @@ export function BlueprintAiAdjustPopover({
   adjustPrompt,
   onChangePrompt,
   isAiAdjusting,
+  aiPlanTask,
   activePreview,
   onSubmitAdjust,
   onCancelAdjust,
@@ -118,23 +207,17 @@ export function BlueprintAiAdjustPopover({
         className="w-full resize-none rounded-xl border border-white/[0.1] bg-[#0B0B0D] p-2.5 text-xs leading-relaxed text-[#F4F4F5] placeholder:text-[#52525B] focus:border-[#10B981]/60 focus:outline-none disabled:opacity-50"
       />
 
+      <BlueprintPlanProgressPanel
+        task={aiPlanTask}
+        kind="adjust"
+        onCancel={onCancelAdjust}
+        cancelTestId="blueprint-ai-adjust-cancel-btn"
+        testIdPrefix="blueprint-ai-adjust"
+      />
+
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] text-[#71717A]">仅调整流程结构，不会自动运行</span>
-        {isAiAdjusting ? (
-          <div className="flex items-center gap-1.5">
-            <span className="inline-flex h-7 items-center gap-1 text-xs text-[#A1A1AA]">
-              <Loader2 size={12} className="animate-spin" aria-hidden />
-              <span>生成草案中…</span>
-            </span>
-            <button
-              type="button"
-              onClick={onCancelAdjust}
-              className="h-7 rounded-md border border-white/[0.1] px-2 text-xs text-[#D4D4D8] hover:bg-[#232327]"
-            >
-              取消
-            </button>
-          </div>
-        ) : (
+        {!isAiAdjusting ? (
           <button
             type="button"
             data-testid="blueprint-ai-adjust-submit-btn"
@@ -144,7 +227,7 @@ export function BlueprintAiAdjustPopover({
           >
             <span>生成调整草案</span>
           </button>
-        )}
+        ) : null}
       </div>
 
       {activePreview ? (
@@ -188,5 +271,109 @@ export function BlueprintAiAdjustPopover({
         </div>
       ) : null}
     </div>
+  )
+}
+
+export function BlueprintStageEditComposer({
+  blueprint,
+  currentBlueprintBinding,
+  submittingRun,
+  onRunBlueprint,
+  onWorkspaceChange
+}: {
+  blueprint: WorkflowBlueprint
+  currentBlueprintBinding: ResolvedWorkspaceBinding
+  submittingRun: boolean
+  onRunBlueprint: (
+    blueprintId: string,
+    inputs: Record<string, string>,
+    repoPath: string | null
+  ) => Promise<boolean>
+  onWorkspaceChange: (binding: ResolvedWorkspaceBinding) => void
+}): React.JSX.Element {
+  const [taskTextByBp, setTaskTextByBp] = useState<Record<string, string>>({})
+  const [extraInputsByBp, setExtraInputsByBp] = useState<Record<string, Record<string, string>>>({})
+  const [attachmentsByBp, setAttachmentsByBp] = useState<Record<string, DraftAttachment[]>>({})
+
+  const taskText = taskTextByBp[blueprint.blueprintId] ?? ''
+  const attachments = attachmentsByBp[blueprint.blueprintId] ?? []
+  const extraInputs = extraInputsByBp[blueprint.blueprintId] ?? {}
+  const primaryInputField =
+    blueprint.inputs.find((f) => f.key === 'goal') ??
+    blueprint.inputs.find((f) => f.kind !== 'directory') ??
+    null
+  const extraNonDirectoryFields = blueprint.inputs.filter(
+    (f) => f.kind !== 'directory' && f.key !== primaryInputField?.key
+  )
+
+  const handleDispatchRun = async (): Promise<void> => {
+    if (
+      blueprint.stages.length === 0 ||
+      submittingRun ||
+      (!taskText.trim() && primaryInputField?.required)
+    ) {
+      return
+    }
+    const { inputs: nextInputs, repoPath } = buildBlueprintDispatchInputs({
+      blueprint,
+      taskText: withInitialAttachmentRefs(taskText.trim(), attachments),
+      extraInputs,
+      workspacePolicy: currentBlueprintBinding.workspacePolicy,
+      repoPath: currentBlueprintBinding.repoPath,
+      primaryFieldKey: primaryInputField?.key
+    })
+    if (await onRunBlueprint(blueprint.blueprintId, nextInputs, repoPath)) {
+      setTaskTextByBp((prev) => ({ ...prev, [blueprint.blueprintId]: '' }))
+      setAttachmentsByBp((prev) => ({ ...prev, [blueprint.blueprintId]: [] }))
+    }
+  }
+
+  return (
+    <ComposerCapsule
+      submitShortcut="enter"
+      testIdPrefix="blueprint-composer"
+      hideWorkspaceSelector
+      value={taskText}
+      onChange={(val) => setTaskTextByBp((prev) => ({ ...prev, [blueprint.blueprintId]: val }))}
+      onSubmit={() => void handleDispatchRun()}
+      submitting={submittingRun}
+      placeholder="输入本次任务需求，按上方流程运行…"
+      submitLabel={submittingRun ? '启动中…' : '运行流程'}
+      submitKind="start_dag"
+      allowEmptySubmit={!primaryInputField?.required}
+      workspacePolicy={currentBlueprintBinding.workspacePolicy}
+      workspaceLabel={currentBlueprintBinding.workspaceLabel}
+      repoPath={currentBlueprintBinding.repoPath}
+      onWorkspaceChange={onWorkspaceChange}
+      attachments={attachments}
+      onAddAttachments={(items) =>
+        setAttachmentsByBp((prev) => ({
+          ...prev,
+          [blueprint.blueprintId]: mergeAttachments(prev[blueprint.blueprintId] ?? [], items)
+        }))
+      }
+      onRemoveAttachment={(path) =>
+        setAttachmentsByBp((prev) => ({
+          ...prev,
+          [blueprint.blueprintId]: (prev[blueprint.blueprintId] ?? []).filter(
+            (a) => a.sourcePath !== path
+          )
+        }))
+      }
+      extraContentSlot={
+        extraNonDirectoryFields.length > 0 ? (
+          <BlueprintExtraInputFields
+            fields={extraNonDirectoryFields}
+            values={extraInputs}
+            onChange={(key, value) =>
+              setExtraInputsByBp((prev) => ({
+                ...prev,
+                [blueprint.blueprintId]: { ...prev[blueprint.blueprintId], [key]: value }
+              }))
+            }
+          />
+        ) : undefined
+      }
+    />
   )
 }

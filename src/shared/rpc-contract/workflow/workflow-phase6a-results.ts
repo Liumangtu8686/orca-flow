@@ -1,6 +1,7 @@
 import type {
   WorkflowBlueprint,
   WorkflowBlueprintGroup,
+  WorkflowBlueprintRecoverResult,
   WorkflowGateDecideResult,
   WorkflowMutationResult,
   WorkflowRunListResult,
@@ -20,6 +21,7 @@ export type WorkflowPhase6aRpcResults = {
   'workflow.blueprint.restoreBuiltins': { blueprints: WorkflowBlueprint[] }
   'workflow.blueprint.run': WorkflowMutationResult<{ snapshot: WorkflowRunSnapshot }>
   'workflow.blueprint.listRuns': WorkflowRunListResult
+  'workflow.blueprint.recover': WorkflowMutationResult<WorkflowBlueprintRecoverResult>
   'workflow.gate.decide': WorkflowMutationResult<WorkflowGateDecideResult>
   'workflow.run.setPinned': WorkflowMutationResult<{ pinned: boolean }>
 }

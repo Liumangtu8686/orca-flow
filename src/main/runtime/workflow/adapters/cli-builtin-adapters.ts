@@ -71,6 +71,24 @@ export function createCodexAdapter(): CliAdapter {
       const effectiveModel = req.model ?? (mcpDisabled ? 'gpt-6-luna' : null)
       const effectiveEffort = req.effort ?? (mcpDisabled ? 'medium' : null)
       const injectedMcpArgs = !mcpDisabled && req.codexMcpArgs?.length ? req.codexMcpArgs : []
+      const resumeSessionId =
+        req.resumeNativeSession && req.isFollowUpTurn ? req.nativeSessionId?.trim() || null : null
+      if (resumeSessionId) {
+        const args = ['exec', 'resume', resumeSessionId, '--json', '--skip-git-repo-check']
+        if (mcpDisabled) {
+          args.push('--ignore-user-config', '-c', 'mcp_servers={}')
+        } else if (injectedMcpArgs.length > 0) {
+          args.push(...injectedMcpArgs)
+        }
+        if (effectiveModel) {
+          args.push('-m', effectiveModel)
+        }
+        if (effectiveEffort) {
+          args.push('-c', `model_reasoning_effort="${effectiveEffort}"`)
+        }
+        args.push('-')
+        return { command: 'codex', args, stdinText: req.promptText, usesNativeSession: true }
+      }
       const sandbox = isReadonly ? 'read-only' : 'workspace-write'
       const args = [
         'exec',
@@ -89,7 +107,9 @@ export function createCodexAdapter(): CliAdapter {
           args.push('--add-dir', dir)
         }
       }
-      args.push('--ephemeral')
+      if (!req.persistNativeSession) {
+        args.push('--ephemeral')
+      }
       if (mcpDisabled) {
         args.push('--ignore-user-config', '-c', 'mcp_servers={}')
       } else if (injectedMcpArgs.length > 0) {
@@ -203,7 +223,14 @@ export function createAgyAdapter(): CliAdapter {
         req.plannerMode || req.workspacePolicy === 'readonly_base' || req.workspacePolicy === 'none'
           ? 'plan'
           : 'auto'
+      const resumeSessionId =
+        !req.plannerMode && req.resumeNativeSession && req.isFollowUpTurn
+          ? req.nativeSessionId?.trim() || null
+          : null
       const args = ['--output-format', 'stream-json', '--mode', mode]
+      if (resumeSessionId) {
+        args.push('--conversation', resumeSessionId)
+      }
       if (!req.plannerMode && mode === 'plan' && req.readonlyDirs?.length) {
         for (const dir of normalizeExtraReadonlyDirs(req.cwd, req.readonlyDirs)) {
           args.push('--add-dir', dir)
@@ -222,7 +249,7 @@ export function createAgyAdapter(): CliAdapter {
       }
       // Verified on agy 1.5.4: --print requires inline value (--print=<prompt>); clamp on win32 to stay within 32 KiB CreateProcess limit.
       args.push(`--print=${clampInlineArgForPlatform(req.promptText)}`)
-      return { command: 'agy', args }
+      return { command: 'agy', args, ...(resumeSessionId ? { usesNativeSession: true } : {}) }
     },
     parseLine(_stream, line) {
       const lower = line.toLowerCase()

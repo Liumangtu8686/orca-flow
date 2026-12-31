@@ -101,4 +101,36 @@ describe('CliAdapterRegistry model & effort argument passthrough', () => {
     expect(autoSpec.args).toContain('auto')
     expect(autoSpec.args).not.toContain('--effort')
   })
+
+  it('supports native track session persistence and resume for codex and agy when explicitly enabled', () => {
+    const codex = registry.resolve('codex', null)!
+    const seed = codex.buildCommand(makeRequest({ persistNativeSession: true }))
+    expect(seed.args).not.toContain('--ephemeral')
+
+    const resumedCodex = codex.buildCommand(
+      makeRequest({
+        isFollowUpTurn: true,
+        resumeNativeSession: true,
+        nativeSessionId: 'thr_track_1',
+        model: 'gpt-6-luna',
+        effort: 'high'
+      })
+    )
+    expect(resumedCodex.args.slice(0, 3)).toEqual(['exec', 'resume', 'thr_track_1'])
+    expect(resumedCodex.usesNativeSession).toBe(true)
+
+    const agy = registry.resolve('agy', null)!
+    const resumedAgy = agy.buildCommand(
+      makeRequest({
+        cliId: 'agy',
+        isFollowUpTurn: true,
+        resumeNativeSession: true,
+        nativeSessionId: 'conv_track_1',
+        promptText: 'Continue stage 2'
+      })
+    )
+    expect(resumedAgy.args).toContain('--conversation')
+    expect(resumedAgy.args).toContain('conv_track_1')
+    expect(resumedAgy.usesNativeSession).toBe(true)
+  })
 })

@@ -9,6 +9,7 @@ import {
   type WorkflowBlueprint,
   type WorkflowBlueprintDefinition,
   type WorkflowBlueprintGroup,
+  type WorkflowBlueprintRecoverParams,
   type WorkflowBlueprintRunParams,
   type WorkflowGateDecideParams
 } from '#shared/workflow/workflow-phase6a-types'
@@ -24,10 +25,13 @@ import { failMutation } from '../engine/workflow-interventions'
 import { executeIdempotentMutation } from '../engine/workflow-mutation-receipt'
 import { adaptBuiltinBlueprintClis } from './blueprint-builtins'
 import { decideBlueprintGate } from './blueprint-gate'
-import { instantiateBlueprintRun } from './blueprint-instantiation'
+import { findDirectRepoLockConflict, instantiateBlueprintRun } from './blueprint-instantiation'
+import { recoverBlueprintNode } from './blueprint-recovery-actions'
 import { BLUEPRINT_DELETE_BUSY_MESSAGE, removeBlueprint } from './blueprint-removal'
 import { openNextSessionTurn, resumeSessionInput } from '../session/session-lifecycle'
 import { deriveSessionPhase, primaryInstruction } from '#shared/workflow/session-model'
+
+const DIRECT_REPO_LOCK_MESSAGE = '该目录有一条进行中或停滞未处理的流程，请先继续处理或终止它'
 
 export class WorkflowBlueprintService {
   constructor(
@@ -249,8 +253,26 @@ export class WorkflowBlueprintService {
     const cachedClis = this.radar?.getCachedClis() ?? []
     const old =
       params.node && cachedClis.length > 0 ? adaptBuiltinBlueprintClis(rawOld, cachedClis) : rawOld
-    const { groupId, name, description, sortOrder, inputs, stages } = old
-    let definition = params.definition ?? { groupId, name, description, sortOrder, inputs, stages }
+    const {
+      groupId,
+      name,
+      description,
+      executionSpace,
+      workspaceBinding,
+      sortOrder,
+      inputs,
+      stages
+    } = old
+    let definition = params.definition ?? {
+      groupId,
+      name,
+      description,
+      ...(executionSpace !== undefined ? { executionSpace } : {}),
+      ...(workspaceBinding !== undefined ? { workspaceBinding } : {}),
+      sortOrder,
+      inputs,
+      stages
+    }
     if (params.node) {
       const parsedNode = BlueprintNodeSchema.safeParse(params.node)
       if (!parsedNode.success) {
@@ -298,6 +320,28 @@ export class WorkflowBlueprintService {
     return this.listBlueprints()
   }
 
+  private readonly launchRepoLocks = new Map<string, Promise<unknown>>()
+
+  private async withDirectRepoLaunchLock<T>(
+    repoPath: string | null,
+    fn: () => Promise<T>
+  ): Promise<T> {
+    if (!repoPath?.trim()) {
+      return fn()
+    }
+    const key = process.platform === 'win32' ? repoPath.trim().toLowerCase() : repoPath.trim()
+    const prev = this.launchRepoLocks.get(key) ?? Promise.resolve()
+    const current = prev.catch(() => {}).then(fn)
+    this.launchRepoLocks.set(key, current)
+    try {
+      return await current
+    } finally {
+      if (this.launchRepoLocks.get(key) === current) {
+        this.launchRepoLocks.delete(key)
+      }
+    }
+  }
+
   runBlueprint(
     params: WorkflowBlueprintRunParams,
     caller = 'local'
@@ -334,23 +378,43 @@ export class WorkflowBlueprintService {
           }
           return { ok: true, data: { snapshot: this.readSnapshot(params.replyToRunId)! } }
         }
-        let runId: string
-        if (params.continueFromRunId) {
-          const opened = await openNextSessionTurn(this.engine, blueprint, params)
-          if (!opened.ok) {
-            return opened
+        const dirInput = blueprint.inputs.find((input) => input.kind === 'directory')
+        const rawRepo =
+          (params.repoPath ?? (dirInput ? params.inputs[dirInput.key] : null))?.trim() || null
+        return await this.withDirectRepoLaunchLock(rawRepo, async () => {
+          const conflictRunId = await findDirectRepoLockConflict(this.engine, blueprint, params)
+          if (conflictRunId) {
+            return failMutation('WORKTREE_LOCKED', DIRECT_REPO_LOCK_MESSAGE, true)
           }
-          runId = opened.data.runId
-        } else {
-          try {
-            runId = await instantiateBlueprintRun(this.engine, blueprint, params)
-          } catch (error) {
-            return failMutation('SCHEMA_VALIDATION_FAILED', String(error))
+          let runId: string
+          if (params.continueFromRunId) {
+            const opened = await openNextSessionTurn(this.engine, blueprint, params)
+            if (!opened.ok) {
+              return opened
+            }
+            runId = opened.data.runId
+          } else {
+            try {
+              runId = await instantiateBlueprintRun(this.engine, blueprint, params)
+            } catch (error) {
+              return failMutation('SCHEMA_VALIDATION_FAILED', String(error))
+            }
           }
-        }
-        await this.engine.pumpScheduler(runId)
-        return { ok: true, data: { snapshot: this.readSnapshot(runId)! } }
+          await this.engine.pumpScheduler(runId)
+          return { ok: true, data: { snapshot: this.readSnapshot(runId)! } }
+        })
       }
+    )
+  }
+
+  recoverNode(params: WorkflowBlueprintRecoverParams, caller = 'local') {
+    return executeIdempotentMutation(
+      this.engine.db,
+      caller,
+      'workflow.blueprint.recover',
+      `${params.runId}:${params.nodeId}:${params.idempotencyKey}`,
+      params,
+      () => recoverBlueprintNode(this.engine, this.readSnapshot, params)
     )
   }
 

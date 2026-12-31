@@ -64,6 +64,9 @@ function resolveCardStatusMeta(
   if (status === 'Done') {
     return { label: '已完成', tone: 'done' }
   }
+  if (status === 'Skipped') {
+    return { label: '已跳过', tone: 'idle' }
+  }
   if (status === 'Running') {
     return { label: liveRoundLabel(runtime?.attemptSeq ?? 1, status) ?? '运行中', tone: 'running' }
   }
@@ -74,10 +77,16 @@ function resolveCardStatusMeta(
     }
   }
   if (status === 'Error') {
-    return { label: '未通过', tone: 'error' }
+    return {
+      label:
+        runtime?.lastError?.code === 'RUNTIME_RESTART_INTERRUPTED'
+          ? '已中断 · 停滞'
+          : '未通过 · 停滞',
+      tone: 'error'
+    }
   }
   if (status === 'Paused') {
-    return { label: '已暂停', tone: 'gate' }
+    return { label: '已停滞', tone: 'gate' }
   }
   return { label: '待执行', tone: 'idle' }
 }
@@ -321,6 +330,15 @@ export function BlueprintNodeCard({
           >
             {executorChip}
           </span>
+          {node.nodeKind === 'ai' && node.sessionContinuity === 'continue_track' ? (
+            <span
+              data-testid={`blueprint-node-continuity-${node.nodeId}`}
+              title="沿用同模型前序主会话记忆"
+              className="inline-flex shrink-0 items-center rounded bg-[#38BDF8]/12 px-1.5 py-0.5 text-[10px] font-medium text-[#7DD3FC]"
+            >
+              续接会话
+            </span>
+          ) : null}
           {node.nodeKind === 'ai' && node.readonly ? (
             <span
               title="只读审阅模式"
@@ -412,7 +430,11 @@ export function BlueprintNodeCard({
                     : 'w-fit rounded-full bg-[#EF4444]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#FCA5A5]'
               }
             >
-              VERDICT: {verdict}
+              {verdict === 'PASS'
+                ? '审阅通过'
+                : verdict === 'NEEDS_INPUT'
+                  ? '需补充信息'
+                  : '需修改重来'}
             </span>
           ) : null}
           <div

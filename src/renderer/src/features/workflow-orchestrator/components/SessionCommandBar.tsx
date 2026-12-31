@@ -1,23 +1,34 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { Check, Square } from 'lucide-react'
 import { cn } from '@/lib/class-names'
 import { isImeOwnedKeyboardEvent } from '@/lib/text-input/ime/ime-composition-keyboard-event'
 import type { SessionCommandModel } from '../../../../../shared/workflow/session-model'
 
+type GateTargetOption = {
+  nodeId: string
+  title: string
+}
+
+const EMPTY_GATE_OPTIONS: readonly GateTargetOption[] = []
+
 type SessionCommandBarProps = {
   model: SessionCommandModel
   busy?: boolean
   progress?: string | null
+  gateUpstreamNodes?: readonly GateTargetOption[]
+  defaultGateTargetId?: string | null
   onStop?: () => void
   onApprove?: () => void
   onReturnLatest?: () => void
-  onSubmit?: (text: string) => void
+  onSubmit?: (text: string, gateTargetNodeId?: string) => void
 }
 
 export function SessionCommandBar({
   model,
   busy = false,
   progress,
+  gateUpstreamNodes = EMPTY_GATE_OPTIONS,
+  defaultGateTargetId,
   onStop,
   onApprove,
   onReturnLatest,
@@ -25,6 +36,10 @@ export function SessionCommandBar({
 }: SessionCommandBarProps): React.JSX.Element {
   const [text, setText] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [gateTargetId, setGateTargetId] = useState(() => defaultGateTargetId ?? '')
+  useEffect(() => {
+    setGateTargetId(defaultGateTargetId ?? gateUpstreamNodes[0]?.nodeId ?? '')
+  }, [defaultGateTargetId, gateUpstreamNodes])
   const inputId = model.mode === 'gate' ? 'blueprint-gate-focus-comment' : 'session-command-input'
 
   const submit = (): void => {
@@ -40,7 +55,13 @@ export function SessionCommandBar({
     }
     setError(null)
     setText('')
-    onSubmit?.(trimmed)
+    const overrideTarget =
+      model.submitAction === 'gate_reject' &&
+      gateTargetId &&
+      gateTargetId !== (defaultGateTargetId ?? '')
+        ? gateTargetId
+        : undefined
+    onSubmit?.(trimmed, overrideTarget)
   }
 
   const runPrimary = (): void => {
@@ -93,6 +114,22 @@ export function SessionCommandBar({
               }}
               className="h-9 min-w-0 flex-1 rounded-lg border border-white/[0.12] bg-[#0B0B0D] px-3 text-xs text-[#F4F4F5] placeholder:text-[#71717A] focus:border-[#10B981]/60 focus:outline-none disabled:opacity-50"
             />
+          ) : null}
+          {model.mode === 'gate' && gateUpstreamNodes.length > 0 ? (
+            <select
+              data-testid="blueprint-gate-reject-target-select"
+              value={gateTargetId}
+              disabled={busy}
+              onChange={(event) => setGateTargetId(event.target.value)}
+              title="临时改选驳回退回的目标节点"
+              className="h-9 max-w-[170px] shrink-0 rounded-lg border border-white/[0.12] bg-[#0B0B0D] px-2 text-[11px] text-[#E4E4E7] focus:outline-none disabled:opacity-50"
+            >
+              {gateUpstreamNodes.map((u) => (
+                <option key={u.nodeId} value={u.nodeId}>
+                  退回：{u.title}
+                </option>
+              ))}
+            </select>
           ) : null}
           {model.mode === 'running' ? (
             <div className="min-w-0 flex-1 text-xs text-[#A1A1AA]">{model.placeholder}</div>

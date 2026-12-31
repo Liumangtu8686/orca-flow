@@ -6,11 +6,12 @@ import type {
   RunBoardEntryKind,
   WorkflowApplyResultData,
   WorkflowCliListResult,
-  WorkflowDraftPlanResult,
   WorkflowInjectionRecord,
   WorkflowMutationHeader,
   WorkflowMutationResult,
   WorkflowNodeDetailResult,
+  WorkflowPlanGetStatusResult,
+  WorkflowPlanStartResult,
   WorkflowPlannerModelPref,
   WorkflowPlannerPrefsResult,
   WorkflowRunBoardResult,
@@ -87,7 +88,8 @@ export class WorkflowControlService {
       engine.adapters,
       this.radar,
       engine.db,
-      engine.skillsBridge
+      engine.skillsBridge,
+      this.blueprints
     )
     this.autonomous = new AutonomousCoordinator(engine, this.radar, autonomousOpts)
     this.engine.setAutonomousHooks({
@@ -237,6 +239,9 @@ export class WorkflowControlService {
     emit: EventSubscriber
   ): () => void {
     const afterSeq = params.afterSeq ?? 0
+    if (this.planner.ownsTargetId(params.runId)) {
+      return this.planner.subscribe(params.runId, afterSeq, params.includeLogs === true, emit)
+    }
     const replay = this.engine.db.listEventsAfterSeq(params.runId, afterSeq)
     if (replay.expired) {
       emit({
@@ -310,15 +315,20 @@ export class WorkflowControlService {
   }
 
   generatePlan(
-    params: GenerateWorkflowPlanParams,
-    signal?: AbortSignal
-  ): Promise<WorkflowMutationResult<WorkflowDraftPlanResult>> {
-    return this.planner.generate(params, signal)
+    params: GenerateWorkflowPlanParams
+  ): WorkflowMutationResult<WorkflowPlanStartResult> {
+    return this.planner.start(params)
   }
 
-  async cancelPlan(requestId: string): Promise<{ ok: true; cancelled: boolean }> {
-    const cancelled = await this.planner.cancel(requestId)
+  async cancelPlan(planId: string): Promise<{ ok: true; cancelled: boolean }> {
+    const cancelled = await this.planner.cancel(planId)
     return { ok: true, cancelled }
+  }
+
+  getPlanStatus(
+    params: { blueprintId?: string; planId?: string } = {}
+  ): WorkflowPlanGetStatusResult {
+    return this.planner.getStatus(params)
   }
 
   async getPlannerModelPref(): Promise<WorkflowPlannerPrefsResult> {

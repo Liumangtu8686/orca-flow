@@ -100,6 +100,42 @@ export function recordBlueprintExit(
       ? parsed.detail || 'Node rejected'
       : undefined
   if (!reason || !requestBlueprintReject(engine, run, node, reason, now, events)) {
+    if (failed || parsed?.kind === 'REJECT') {
+      const prev = node.status
+      node.status = 'Error'
+      node.approvalPhase = null
+      node.pendingRunIntent = 'none'
+      node.finishedAt = now
+      if (prev !== 'Error' || !node.lastError) {
+        node.lastError = {
+          code: exit.authBlocked ? 'CLI_UNAVAILABLE' : 'INTERNAL_ERROR',
+          message: exit.authMessage || summary || reason || '节点执行未通过，已原地停滞等待处理',
+          recoverable: true
+        }
+      }
+      engine.db.saveManifest(manifest)
+      node.currentManifestId = manifest.manifestId
+      state.transitioning = false
+      state.pendingReject = null
+      state.sessionHold = 'stalled'
+      if (prev !== 'Error') {
+        engine.recordStatusTransition(
+          node,
+          prev,
+          failed
+            ? exit.timedOut
+              ? 'timeout'
+              : 'blueprint_stalled_on_error'
+            : 'blueprint_stalled_on_reject',
+          now,
+          events
+        )
+      } else {
+        engine.db.upsertNode(node, now)
+      }
+      saveBlueprintState(engine, run.runId, state, now, events)
+      return true
+    }
     return false
   }
   engine.db.saveManifest(manifest)
@@ -234,6 +270,42 @@ async function freezeRejection(engine: WorkflowEngine, runId: string) {
   return plan
 }
 
+function shouldPreserveTargetSessionOnReject(
+  state: BlueprintRuntimeState,
+  targetNodeId: string
+): boolean {
+  if (state.freshSessionNodes?.[targetNodeId]) {
+    return false
+  }
+  const stages = state.blueprint.stages
+  const targetStageIdx = stages.findIndex((stage) =>
+    stage.nodes.some((node) => node.nodeId === targetNodeId)
+  )
+  const targetSpec =
+    targetStageIdx !== -1
+      ? stages[targetStageIdx]?.nodes.find((node) => node.nodeId === targetNodeId)
+      : undefined
+  if (!targetSpec || targetSpec.nodeKind !== 'ai') {
+    return false
+  }
+  if (targetSpec.sessionContinuity === 'continue_track') {
+    return true
+  }
+  if (targetSpec.sessionContinuity === undefined) {
+    return true
+  }
+  return stages
+    .slice(targetStageIdx + 1)
+    .some((stage) =>
+      stage.nodes.some(
+        (candidate) =>
+          candidate.nodeKind === 'ai' &&
+          candidate.cliId === targetSpec.cliId &&
+          candidate.sessionContinuity === 'continue_track'
+      )
+    )
+}
+
 function resetRejectedStages(
   engine: WorkflowEngine,
   runId: string,
@@ -245,11 +317,13 @@ function resetRejectedStages(
   const targetStage = state.blueprint.stages.findIndex((stage) =>
     stage.nodes.some((node) => node.nodeId === rejection.toNodeId)
   )
-  const resetIds = new Set(
-    state.blueprint.stages
-      .slice(targetStage)
-      .flatMap((stage) => stage.nodes.map((node) => node.nodeId))
-  )
+  const resetIds = new Set<string>([rejection.toNodeId])
+  for (const stage of state.blueprint.stages.slice(targetStage + 1)) {
+    for (const stageNode of stage.nodes) {
+      resetIds.add(stageNode.nodeId)
+    }
+  }
+  const preserveTargetSession = shouldPreserveTargetSessionOnReject(state, rejection.toNodeId)
   for (const node of engine.db.listNodes(runId)) {
     if (!resetIds.has(node.nodeId)) {
       continue
@@ -257,6 +331,7 @@ function resetRejectedStages(
     if (node.currentManifestId) {
       engine.db.markManifestSuperseded(node.currentManifestId)
     }
+    const keepNativeSession = node.nodeId === rejection.toNodeId && preserveTargetSession
     const prev = node.status
     Object.assign(node, {
       status: 'Idle',
@@ -269,7 +344,7 @@ function resetRejectedStages(
       worktreeBranch: null,
       consumedInputs: [],
       promptOverride: null,
-      nativeSessionId: null,
+      nativeSessionId: keepNativeSession ? node.nativeSessionId : null,
       lastError: null,
       finishedAt: null
     })
@@ -277,6 +352,7 @@ function resetRejectedStages(
   }
   state.stageIndex = targetStage
   state.generation++
+  state.sessionHold = null
   state.rejectReasons[rejection.toNodeId] = rejection.reason
   state.pendingReject = null
 }

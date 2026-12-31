@@ -131,7 +131,7 @@ export function sealComplianceBlock(
   node.lastError = {
     code: 'INVALID_STATE_TRANSITION',
     message: state.circuitBreaker.reason,
-    recoverable: false
+    recoverable: true
   }
   engine.recordStatusTransition(node, previous, 'blueprint_compliance_blocked', now, events)
   saveState(engine, run.runId, state, now, events)

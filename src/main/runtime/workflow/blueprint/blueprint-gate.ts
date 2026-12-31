@@ -61,7 +61,23 @@ export async function decideBlueprintGate(
           'Reject limit reached. Approve to continue or use workflow.run.cancel, then start a new run.'
         )
       }
-      if (params.decision === 'reject' && !spec.rejectPolicy) {
+      const gateStageIdx = state.blueprint.stages.findIndex((stage) =>
+        stage.nodes.some((item) => item.nodeId === node.nodeId)
+      )
+      const overrideTarget = params.targetNodeId?.trim() || undefined
+      if (overrideTarget) {
+        const targetStageIdx = state.blueprint.stages.findIndex((stage) =>
+          stage.nodes.some((item) => item.nodeId === overrideTarget)
+        )
+        if (targetStageIdx === -1 || targetStageIdx >= gateStageIdx) {
+          return failMutation(
+            'SCHEMA_VALIDATION_FAILED',
+            'Reject target must be in a strictly upstream stage'
+          )
+        }
+      }
+      const effectiveTarget = overrideTarget ?? spec.rejectPolicy?.targetNodeId
+      if (params.decision === 'reject' && !effectiveTarget) {
         return failMutation('SCHEMA_VALIDATION_FAILED', 'Gate has no upstream reject policy')
       }
       if (params.decision === 'reject' && !params.comment?.trim()) {
@@ -99,7 +115,9 @@ export async function decideBlueprintGate(
         spec.nodeKind === 'human_gate'
       )
       if (params.decision === 'reject') {
-        requestBlueprintReject(engine, run, node, comment, now, events)
+        requestBlueprintReject(engine, run, node, comment, now, events, {
+          targetNodeIdOverride: overrideTarget
+        })
       } else {
         state.circuitBreaker = null
         node.status = 'Done'

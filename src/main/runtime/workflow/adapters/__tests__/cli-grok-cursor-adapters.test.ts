@@ -79,8 +79,22 @@ describe('Phase 6C Grok & Cursor CLI adapters', () => {
       })
     )
     expect(plannerSpec.args).toContain('--disable-web-search')
+    expect(plannerSpec.args).toContain('--no-plan')
+    expect(plannerSpec.args).toContain('--no-subagents')
+    expect(plannerSpec.args).toContain('--max-turns')
+    expect(plannerSpec.args).toContain('1')
+    expect(plannerSpec.args).toContain('--tools')
+    expect(plannerSpec.args).toContain('read_file')
+    expect(plannerSpec.args).not.toContain('Read,Grep,Glob')
+    expect(plannerSpec.args).toContain('--disallowed-tools')
+    expect(plannerSpec.args).toContain('read_file,search_tool,use_tool,Agent')
     expect(plannerSpec.args).not.toContain('--always-approve')
     expect(plannerSpec.args).not.toContain('--add-dir')
+    expect(plannerSpec.env).toEqual({
+      GROK_STORAGE_MODE: 'local',
+      ORCA_PANE_KEY: '',
+      ORCA_AGENT_PANE: ''
+    })
 
     const followUp = adapter.buildCommand(
       makeRequest({
@@ -150,6 +164,33 @@ describe('Phase 6C Grok & Cursor CLI adapters', () => {
     expect(followUp.args).not.toContain('sess-cursor-1')
     expect(followUp.args).toContain('--mode')
     expect(followUp.args).toContain('ask')
+
+    const resumedCursor = adapter.buildCommand(
+      makeRequest({
+        cliId: 'cursor',
+        isFollowUpTurn: true,
+        resumeNativeSession: true,
+        nativeSessionId: 'sess-cursor-track',
+        workspacePolicy: 'isolated_worktree'
+      })
+    )
+    expect(resumedCursor.args).toContain('--resume')
+    expect(resumedCursor.args).toContain('sess-cursor-track')
+    expect(resumedCursor.usesNativeSession).toBe(true)
+
+    const grok = registry.resolve('grok', null)!
+    const resumedGrok = grok.buildCommand(
+      makeRequest({
+        cliId: 'grok',
+        isFollowUpTurn: true,
+        resumeNativeSession: true,
+        nativeSessionId: 'sess-grok-track',
+        workspacePolicy: 'isolated_worktree'
+      })
+    )
+    expect(resumedGrok.args).toContain('-r')
+    expect(resumedGrok.args).toContain('sess-grok-track')
+    expect(resumedGrok.usesNativeSession).toBe(true)
   })
 
   it('parses stream-json events without leaking thinking/user text and captures fallback/error', () => {

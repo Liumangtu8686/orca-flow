@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Check, ChevronDown, Folder, FolderOpen, GitBranch, X } from 'lucide-react'
+import { Check, ChevronDown, Folder, FolderOpen, GitBranch } from 'lucide-react'
 import { cn } from '@/lib/class-names'
 import { isImeOwnedKeyboardEvent } from '@/lib/text-input/ime/ime-composition-keyboard-event'
 import type { WorkspacePolicy } from '../../../../../shared/workflow/workflow-types'
@@ -17,6 +17,7 @@ type WorkspaceBindPopoverProps = {
   workspaceLabel: string
   repoPath: string
   readOnly?: boolean
+  placement?: 'up' | 'down'
   onChange: (binding: ResolvedWorkspaceBinding) => void
 }
 
@@ -25,6 +26,7 @@ export function WorkspaceBindPopover({
   workspaceLabel,
   repoPath,
   readOnly = false,
+  placement = 'up',
   onChange
 }: WorkspaceBindPopoverProps): React.JSX.Element {
   const [open, setOpen] = useState(false)
@@ -57,7 +59,6 @@ export function WorkspaceBindPopover({
 
   const chipLabel = formatWorkspaceChipText(workspacePolicy, workspaceLabel, repoPath)
   const isGit = workspacePolicy === 'isolated_worktree' || workspacePolicy === 'readonly_base'
-  const hasBoundWorkspace = workspacePolicy !== 'none' && Boolean(repoPath.trim())
 
   const handlePickNativeFolder = async (): Promise<void> => {
     setProbing(true)
@@ -113,32 +114,13 @@ export function WorkspaceBindPopover({
         ) : null}
       </button>
 
-      {hasBoundWorkspace && !readOnly ? (
-        <button
-          type="button"
-          data-testid="workspace-bind-clear-btn"
-          aria-label="清除已选仓库"
-          title="清除已选仓库"
-          onClick={(e) => {
-            e.stopPropagation()
-            onChange({
-              workspacePolicy: 'none',
-              workspaceLabel: '',
-              repoPath: '',
-              baseRef: 'HEAD'
-            })
-            setOpen(false)
-          }}
-          className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-white/[0.08] bg-[#1C1C1F] text-[#71717A] transition-colors hover:bg-[#232327] hover:text-[#F4F4F5]"
-        >
-          <X size={11} aria-hidden />
-        </button>
-      ) : null}
-
       {open && !readOnly ? (
         <div
           data-testid="workspace-bind-popover"
-          className="orca-orch-elevated absolute bottom-full left-0 z-50 mb-2 w-[310px] rounded-xl p-1.5"
+          className={cn(
+            'orca-orch-elevated absolute left-0 z-50 w-[310px] rounded-xl p-1.5',
+            placement === 'down' ? 'top-full mt-1.5' : 'bottom-full mb-2'
+          )}
         >
           <button
             type="button"

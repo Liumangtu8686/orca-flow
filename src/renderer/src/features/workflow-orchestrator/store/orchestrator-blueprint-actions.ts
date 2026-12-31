@@ -5,11 +5,21 @@ import {
   type WorkflowErrorCode
 } from '../../../../../shared/workflow/workflow-types'
 import { createIdempotencyKey, workflowRpcClient } from '../rpc/workflow-rpc-client'
-import { createEmptyDraftBlueprint, DRAFT_BLUEPRINT_ID } from '../utils/blueprint-distill'
 import {
-  clearBlueprintWorkspaceBinding,
-  saveBlueprintWorkspaceBinding
+  createEmptyDraftBlueprint,
+  DRAFT_BLUEPRINT_ID,
+  extractBlueprintDefinition
+} from '../utils/blueprint-distill'
+import {
+  loadLastWorkspaceBinding,
+  normalizeBlueprintWorkspaceBinding,
+  saveLastWorkspaceBinding
 } from '../utils/workspace-probe'
+import {
+  isBlueprintPlanRunningStatus,
+  markBlueprintPlanConsumed,
+  projectSelectedBlueprintPlan
+} from './orchestrator-blueprint-ai-actions'
 import {
   createBlueprintEditActions,
   mergeStagesWithEmptySlots,
@@ -20,7 +30,11 @@ import {
   blueprintRunsGeneration,
   nextBlueprintRunsGeneration
 } from './orchestrator-blueprint-run-generation'
-import { applyGateDecision } from './orchestrator-gate-sync'
+import {
+  applyGateDecision,
+  executeRecoverBlueprintNode,
+  executeRestoreBuiltinBlueprints
+} from './orchestrator-gate-sync'
 import { omitPendingBlueprintDeletes } from './orchestrator-optimistic-deletes'
 import type { OrchestratorNotice, OrchestratorStore } from './orchestrator-types'
 
@@ -53,6 +67,7 @@ export function createBlueprintActions({
     | 'startNewBlueprintDraft'
     | 'discardEmptyBlueprintDraft'
     | 'setBlueprintWorkspaceBinding'
+    | 'setActiveOrcaWorkspaceBinding'
     | 'createBlueprintGroup'
     | 'updateBlueprintGroup'
     | 'deleteBlueprintGroup'
@@ -67,6 +82,7 @@ export function createBlueprintActions({
     | 'closeBlueprintNodeDrawer'
     | 'setBlueprintNodeDrawerTab'
     | 'decideBlueprintGate'
+    | 'recoverBlueprintNode'
   > {
   const editActions = createBlueprintEditActions({ get, set, makeNotice })
 
@@ -134,21 +150,27 @@ export function createBlueprintActions({
 
     selectBlueprint: async (blueprintId) => {
       if (blueprintId === DRAFT_BLUEPRINT_ID) {
-        set({
+        set((state) => ({
           selectedBlueprintId: DRAFT_BLUEPRINT_ID,
           selectedBlueprintNodeId: null,
           blueprintRunHistoryOpen: false,
           blueprintAiPreview: null,
-          blueprintAutoSaveStatus: 'idle'
-        })
+          blueprintAutoSaveStatus: 'idle',
+          ...projectSelectedBlueprintPlan(DRAFT_BLUEPRINT_ID, state.blueprintPlanTasksById)
+        }))
         syncStreams()
+        void get().rehydrateBlueprintPlanStatuses(DRAFT_BLUEPRINT_ID)
         return
       }
-      if (get().blueprintAiPlanning && get().blueprintAiPlanning?.blueprintId !== blueprintId) {
-        void get().cancelBlueprintAiPlan()
-      }
       const prevDraft = get().draftBlueprint
-      const shouldDropDraft = Boolean(prevDraft && prevDraft.stages.length === 0)
+      const draftTask = get().blueprintPlanTasksById[DRAFT_BLUEPRINT_ID]
+      const keepDraftForTask = Boolean(
+        draftTask &&
+        (isBlueprintPlanRunningStatus(draftTask.status) || draftTask.status === 'failed')
+      )
+      const shouldDropDraft = Boolean(
+        prevDraft && prevDraft.stages.length === 0 && !keepDraftForTask
+      )
       set((state) => ({
         draftBlueprint: shouldDropDraft ? null : state.draftBlueprint,
         selectedBlueprintId: blueprintId,
@@ -156,6 +178,7 @@ export function createBlueprintActions({
         blueprintRunHistoryOpen: false,
         blueprintAiPreview: null,
         blueprintAutoSaveStatus: 'idle',
+        ...projectSelectedBlueprintPlan(blueprintId, state.blueprintPlanTasksById),
         activeBlueprintRunIdByBlueprintId: {
           ...state.activeBlueprintRunIdByBlueprintId,
           [blueprintId]: null
@@ -163,19 +186,43 @@ export function createBlueprintActions({
       }))
       await get().loadBlueprintRuns(blueprintId)
       syncStreams()
+      void get().rehydrateBlueprintPlanStatuses(blueprintId)
     },
 
     startNewBlueprintDraft: (preferredGroupId) => {
       const state = get()
-      if (state.draftBlueprint && state.draftBlueprint.stages.length === 0) {
+      const returnId =
+        state.selectedBlueprintId && state.selectedBlueprintId !== DRAFT_BLUEPRINT_ID
+          ? state.selectedBlueprintId
+          : state.draftReturnBlueprintId
+      const existingDraftTask = state.blueprintPlanTasksById[DRAFT_BLUEPRINT_ID]
+      if (existingDraftTask && isBlueprintPlanRunningStatus(existingDraftTask.status)) {
         set({
+          draftReturnBlueprintId: returnId,
           selectedBlueprintId: DRAFT_BLUEPRINT_ID,
           selectedBlueprintNodeId: null,
           blueprintRunHistoryOpen: false,
-          blueprintAiPreview: null
+          blueprintAiPreview: null,
+          ...projectSelectedBlueprintPlan(DRAFT_BLUEPRINT_ID, state.blueprintPlanTasksById)
         })
         return
       }
+      if (state.draftBlueprint && state.draftBlueprint.stages.length === 0) {
+        set({
+          draftReturnBlueprintId: returnId,
+          selectedBlueprintId: DRAFT_BLUEPRINT_ID,
+          selectedBlueprintNodeId: null,
+          blueprintRunHistoryOpen: false,
+          blueprintAiPreview: null,
+          ...projectSelectedBlueprintPlan(DRAFT_BLUEPRINT_ID, state.blueprintPlanTasksById)
+        })
+        return
+      }
+      if (existingDraftTask) {
+        markBlueprintPlanConsumed(existingDraftTask.planId)
+      }
+      const nextTasksById = { ...state.blueprintPlanTasksById }
+      delete nextTasksById[DRAFT_BLUEPRINT_ID]
       const currentBp = state.blueprints.find((b) => b.blueprintId === state.selectedBlueprintId)
       const resolvedGroupId =
         preferredGroupId !== undefined && preferredGroupId !== null
@@ -183,49 +230,119 @@ export function createBlueprintActions({
           : currentBp && state.blueprintGroups.some((g) => g.groupId === currentBp.groupId)
             ? currentBp.groupId
             : UNGROUPED_BLUEPRINT_GROUP_ID
+      const seedBinding = normalizeBlueprintWorkspaceBinding(
+        loadLastWorkspaceBinding() ?? state.activeOrcaWorkspaceBinding
+      )
       set({
         draftBlueprint: createEmptyDraftBlueprint(
           resolvedGroupId,
-          state.blueprints.map((b) => b.name)
+          state.blueprints.map((b) => b.name),
+          seedBinding
         ),
+        draftReturnBlueprintId: returnId,
         selectedBlueprintId: DRAFT_BLUEPRINT_ID,
         selectedBlueprintNodeId: null,
         blueprintRunHistoryOpen: false,
         blueprintAiPreview: null,
-        blueprintAutoSaveStatus: 'idle'
+        blueprintAutoSaveStatus: 'idle',
+        ...projectSelectedBlueprintPlan(DRAFT_BLUEPRINT_ID, nextTasksById)
       })
       syncStreams()
     },
 
     discardEmptyBlueprintDraft: () => {
       const state = get()
-      if (!state.draftBlueprint || state.draftBlueprint.stages.length > 0) {
-        return
+      const draftTask = state.blueprintPlanTasksById[DRAFT_BLUEPRINT_ID]
+      const isDraftPlanning = Boolean(
+        state.blueprintAiPlanning?.blueprintId === DRAFT_BLUEPRINT_ID ||
+        (draftTask && isBlueprintPlanRunningStatus(draftTask.status))
+      )
+      if (isDraftPlanning) {
+        void get().cancelBlueprintAiPlan(DRAFT_BLUEPRINT_ID)
+      } else if (draftTask) {
+        markBlueprintPlanConsumed(draftTask.planId)
       }
+
+      const nextTasksById = { ...get().blueprintPlanTasksById }
+      delete nextTasksById[DRAFT_BLUEPRINT_ID]
+      const nextEmptyStages = { ...get().blueprintEmptyStagesById }
+      delete nextEmptyStages[DRAFT_BLUEPRINT_ID]
+
+      const latest = get()
+      const returnCandidate = latest.draftReturnBlueprintId
+      const validReturnId =
+        returnCandidate && latest.blueprints.some((b) => b.blueprintId === returnCandidate)
+          ? returnCandidate
+          : (latest.blueprints[0]?.blueprintId ?? null)
+      const nextSelectedId =
+        latest.selectedBlueprintId === DRAFT_BLUEPRINT_ID
+          ? validReturnId
+          : latest.selectedBlueprintId
+      const switched = nextSelectedId !== latest.selectedBlueprintId
+
       set({
         draftBlueprint: null,
-        selectedBlueprintId:
-          state.selectedBlueprintId === DRAFT_BLUEPRINT_ID
-            ? (state.blueprints[0]?.blueprintId ?? null)
-            : state.selectedBlueprintId
+        draftReturnBlueprintId: null,
+        selectedBlueprintId: nextSelectedId,
+        selectedBlueprintNodeId: switched ? null : latest.selectedBlueprintNodeId,
+        blueprintRunHistoryOpen: switched ? false : latest.blueprintRunHistoryOpen,
+        blueprintAiPreview:
+          latest.blueprintAiPreview?.blueprintId === DRAFT_BLUEPRINT_ID
+            ? null
+            : latest.blueprintAiPreview,
+        blueprintEmptyStagesById: nextEmptyStages,
+        ...projectSelectedBlueprintPlan(nextSelectedId, nextTasksById)
       })
+      syncStreams()
+      if (switched && nextSelectedId) {
+        void get().loadBlueprintRuns(nextSelectedId)
+        void get().rehydrateBlueprintPlanStatuses(nextSelectedId)
+      }
     },
 
-    setBlueprintWorkspaceBinding: (binding) => {
-      if (binding.workspacePolicy === 'none' || !binding.repoPath.trim()) {
-        clearBlueprintWorkspaceBinding()
-        set({
-          blueprintWorkspaceBinding: {
-            workspacePolicy: 'none',
-            workspaceLabel: '',
-            repoPath: '',
-            baseRef: 'HEAD'
-          }
-        })
-        return
+    setBlueprintWorkspaceBinding: async (binding, blueprintIdOverride) => {
+      const targetId = blueprintIdOverride ?? get().selectedBlueprintId
+      if (!targetId) {
+        return false
       }
-      saveBlueprintWorkspaceBinding(binding)
-      set({ blueprintWorkspaceBinding: binding })
+      const nextBinding = normalizeBlueprintWorkspaceBinding(binding)
+      if (nextBinding) {
+        saveLastWorkspaceBinding(nextBinding)
+      }
+      if (targetId === DRAFT_BLUEPRINT_ID) {
+        set((state) =>
+          state.draftBlueprint
+            ? { draftBlueprint: { ...state.draftBlueprint, workspaceBinding: nextBinding } }
+            : state
+        )
+        return true
+      }
+      const current = get().blueprints.find((b) => b.blueprintId === targetId)
+      if (!current) {
+        return false
+      }
+      const prevBinding = current.workspaceBinding ?? null
+      set((state) => ({
+        blueprints: state.blueprints.map((b) =>
+          b.blueprintId === targetId ? { ...b, workspaceBinding: nextBinding } : b
+        )
+      }))
+      const ok = await editActions.updateBlueprintDefinition(targetId, {
+        ...extractBlueprintDefinition(current),
+        workspaceBinding: nextBinding
+      })
+      if (!ok) {
+        set((state) => ({
+          blueprints: state.blueprints.map((b) =>
+            b.blueprintId === targetId ? { ...b, workspaceBinding: prevBinding } : b
+          )
+        }))
+      }
+      return ok
+    },
+
+    setActiveOrcaWorkspaceBinding: (binding) => {
+      set({ activeOrcaWorkspaceBinding: binding })
     },
 
     createBlueprintGroup: async (name, description = '') => {
@@ -388,29 +505,16 @@ export function createBlueprintActions({
     closeBlueprintNodeDrawer: () => set({ selectedBlueprintNodeId: null }),
     setBlueprintNodeDrawerTab: (tab) => set({ blueprintNodeDrawerTab: tab }),
 
-    decideBlueprintGate: async (runId, nodeId, decision, comment) =>
+    decideBlueprintGate: async (runId, nodeId, decision, comment, targetNodeId) =>
       await withActionGuard(`gate:${runId}:${nodeId}`, () =>
-        applyGateDecision({ get, set, makeNotice }, runId, nodeId, decision, comment)
+        applyGateDecision({ get, set, makeNotice }, runId, nodeId, decision, comment, targetNodeId)
       ),
 
-    restoreBuiltinBlueprints: async () => {
-      try {
-        await workflowRpcClient.restoreBuiltinBlueprints()
-      } catch (err) {
-        set({
-          notice: makeNotice('error', err instanceof Error ? err.message : '恢复内置示例模板失败')
-        })
-        return false
-      }
-      await get().refreshBlueprintCatalog()
-      const restored = get().blueprints.some((blueprint) => blueprint.isBuiltin)
-      set({
-        notice: makeNotice(
-          restored ? 'success' : 'error',
-          restored ? '已恢复内置示例模板' : '内置示例模板没有恢复，请重试'
-        )
-      })
-      return restored
-    }
+    recoverBlueprintNode: async (args) =>
+      await withActionGuard(`recover:${args.runId}:${args.nodeId}`, () =>
+        executeRecoverBlueprintNode({ get, set, makeNotice }, args)
+      ),
+
+    restoreBuiltinBlueprints: () => executeRestoreBuiltinBlueprints({ get, set, makeNotice })
   }
 }

@@ -4,7 +4,9 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type {
   CliRadarEntry,
-  WorkflowCliListResult
+  WorkflowCliListResult,
+  WorkflowEventRecord,
+  WorkflowPlanStatusEventPayload
 } from '../../../../../shared/workflow/workflow-types'
 import {
   normalizeWorkflowSessionSpec,
@@ -15,7 +17,12 @@ import type { CliRadarService } from '../../adapters/cli-radar-service'
 import { WorkflowDb } from '../../db/workflow-db'
 import { NodeSandboxManager } from '../../sandbox/node-sandbox-manager'
 import { WorkflowControlService } from '../workflow-control-service'
-import { WorkflowDraftPlanner, parseAndSanitizePlannerOutput } from '../workflow-draft-planner'
+import {
+  PLANNER_HARD_TIMEOUT_MS,
+  PLANNER_LOG_BUFFER_MAX_BYTES,
+  WorkflowDraftPlanner,
+  parseAndSanitizePlannerOutput
+} from '../workflow-draft-planner'
 import { WorkflowEngine } from '../workflow-engine'
 
 const tempDirs: string[] = []
@@ -459,95 +466,280 @@ describe('Phase 4A: AI draft planner parser, sanitization & cancellation', () =>
     ).toBe(true)
   })
 
-  it('terminates in-flight planner process cleanly on cancel()', async () => {
+  it('starts asynchronously, streams status/log events with bounded buffer, never uses silent timeout, and terminates cleanly on cancel()', async () => {
+    const waitForTerminalStatus = (
+      planner: WorkflowDraftPlanner,
+      planId: string
+    ): Promise<{ events: WorkflowEventRecord[]; terminal: WorkflowPlanStatusEventPayload }> =>
+      new Promise((resolve, reject) => {
+        const events: WorkflowEventRecord[] = []
+        const timer = setTimeout(
+          () => reject(new Error(`Timed out waiting for plan ${planId}`)),
+          5000
+        )
+        const unsub = planner.subscribe(planId, 0, true, (evt) => {
+          events.push(evt)
+          if (evt.type === 'plan.status_changed') {
+            const payload = evt.payload as unknown as WorkflowPlanStatusEventPayload
+            if (
+              payload.status === 'succeeded' ||
+              payload.status === 'failed' ||
+              payload.status === 'cancelled'
+            ) {
+              clearTimeout(timer)
+              unsub()
+              resolve({ events, terminal: payload })
+            }
+          }
+        })
+      })
+
     const adapters = new CliAdapterRegistry()
     let terminateCalled = false
     let resolveDone!: (val: unknown) => void
     const fakeDone = new Promise((r) => {
       resolveDone = r
     })
-    adapters.spawnExecutionAsync = async (req) => ({
-      executionId: req.executionId,
-      pid: 99999,
-      containment: 'best_effort',
-      spawned: Promise.resolve(true),
-      done: fakeDone as Promise<never>,
-      terminate: async () => {
-        terminateCalled = true
-        resolveDone({
-          exitCode: null,
-          timedOut: false,
-          cancelled: true,
-          authBlocked: false,
-          exitProof: 'verified_job',
-          assistantSummary: '',
-          rawStdoutTail: '',
-          rawStderrTail: '',
-          nativeSessionId: null,
-          usedNativeSession: false,
-          usage: { inputTokens: null, outputTokens: null, durationMs: 10 }
-        })
-        return 'verified_job'
+    adapters.spawnExecutionAsync = async (req) => {
+      req.onLogChunk('stdout', 'streaming draft step 1\n')
+      req.onLogChunk('stderr', 'non-fatal warning\n')
+      return {
+        executionId: req.executionId,
+        pid: 99999,
+        containment: 'best_effort',
+        spawned: Promise.resolve(true),
+        done: fakeDone as Promise<never>,
+        terminate: async () => {
+          terminateCalled = true
+          resolveDone({
+            exitCode: null,
+            timedOut: false,
+            cancelled: true,
+            authBlocked: false,
+            exitProof: 'verified_job',
+            assistantSummary: '',
+            rawStdoutTail: '',
+            rawStderrTail: '',
+            nativeSessionId: null,
+            usedNativeSession: false,
+            usage: { inputTokens: null, outputTokens: null, durationMs: 10 }
+          })
+          return 'verified_job'
+        }
       }
-    })
+    }
 
     const planner = new WorkflowDraftPlanner(adapters, makeMockRadar())
-    const pending = planner.generate({
+    const started = planner.start({
       requestId: 'plan_cancel_test_01',
       prompt: '帮我规划一个三阶段重构流程',
       workspacePolicy: 'none'
     })
-    await new Promise((r) => setTimeout(r, 25))
+    expect(started.ok).toBe(true)
+    if (!started.ok) {
+      return
+    }
+    expect(started.data.planId).toBe('plan_cancel_test_01')
+
+    const terminalPromise = waitForTerminalStatus(planner, started.data.planId)
+    await new Promise((r) => setTimeout(r, 30))
     const cancelled = await planner.cancel('plan_cancel_test_01')
     expect(cancelled).toBe(true)
     expect(terminateCalled).toBe(true)
 
-    const result = await pending
-    expect(result.ok).toBe(false)
-    if (!result.ok) {
-      expect(result.code).toBe('RUNTIME_RESTART_INTERRUPTED')
-    }
+    const { events, terminal } = await terminalPromise
+    expect(terminal.status).toBe('cancelled')
+    expect(events.some((e) => e.type === 'plan.log_chunk')).toBe(true)
   })
 
-  it('reports PROCESS_TEARDOWN_TIMEOUT on timeout and honors cancel during radar wait', async () => {
+  it('omits silent timeout, enforces 15-min hard cap, bounds log buffer, and streams succeeded / failed / radar-cancel states', async () => {
+    const collectPlan = (
+      planner: WorkflowDraftPlanner,
+      planId: string
+    ): Promise<{ events: WorkflowEventRecord[]; terminal: WorkflowPlanStatusEventPayload }> =>
+      new Promise((resolve, reject) => {
+        const events: WorkflowEventRecord[] = []
+        const timer = setTimeout(
+          () => reject(new Error(`Timed out waiting for plan ${planId}`)),
+          5000
+        )
+        const unsub = planner.subscribe(planId, 0, true, (evt) => {
+          events.push(evt)
+          if (evt.type === 'plan.status_changed') {
+            const payload = evt.payload as unknown as WorkflowPlanStatusEventPayload
+            if (
+              payload.status === 'succeeded' ||
+              payload.status === 'failed' ||
+              payload.status === 'cancelled'
+            ) {
+              clearTimeout(timer)
+              unsub()
+              resolve({ events, terminal: payload })
+            }
+          }
+        })
+      })
+
     const adapters = new CliAdapterRegistry()
     let spawnCount = 0
+    const capturedReqs: Parameters<CliAdapterRegistry['spawnExecutionAsync']>[0][] = []
+    let nextChunks: { stream: 'stdout' | 'stderr'; text: string }[] = []
+    let nextExit: {
+      exitCode: number | null
+      timedOut: boolean
+      cancelled: boolean
+      assistantSummary?: string
+      rawStdoutTail?: string
+      rawStderrTail?: string
+    } = {
+      exitCode: 0,
+      timedOut: false,
+      cancelled: false,
+      assistantSummary: JSON.stringify({
+        title: '异步起草示例',
+        rationale: '先实现后校验',
+        stages: [
+          {
+            edgeTransferMode: 'summary_diff',
+            nodes: [
+              {
+                title: '编码实现',
+                cliId: 'codex',
+                model: 'gpt-6-luna',
+                effort: 'medium',
+                role: 'executor',
+                prompt: '实现目标功能',
+                workspacePolicy: 'none',
+                approvalPolicy: 'auto'
+              }
+            ]
+          }
+        ]
+      })
+    }
+
     adapters.spawnExecutionAsync = async (req) => {
       spawnCount += 1
+      capturedReqs.push(req)
+      for (const item of nextChunks) {
+        req.onLogChunk(item.stream, item.text)
+      }
       return {
         executionId: req.executionId,
         pid: 99998,
         containment: 'best_effort',
         spawned: Promise.resolve(true),
         done: Promise.resolve({
-          exitCode: null,
-          timedOut: true,
-          cancelled: true,
+          exitCode: nextExit.exitCode,
+          timedOut: nextExit.timedOut,
+          cancelled: nextExit.cancelled,
           authBlocked: false,
           exitProof: 'verified_job',
-          assistantSummary: '',
-          rawStdoutTail: '',
-          rawStderrTail: '',
+          assistantSummary: nextExit.assistantSummary ?? '',
+          rawStdoutTail: nextExit.rawStdoutTail ?? '',
+          rawStderrTail: nextExit.rawStderrTail ?? '',
           nativeSessionId: null,
           usedNativeSession: false,
-          usage: { inputTokens: null, outputTokens: null, durationMs: 55_000 }
+          usage: { inputTokens: null, outputTokens: null, durationMs: 2500 }
         }),
         terminate: async () => 'verified_job'
       }
     }
 
-    const plannerTimeout = new WorkflowDraftPlanner(adapters, makeMockRadar())
-    const timedOutRes = await plannerTimeout.generate({
-      requestId: 'plan_timeout_test_01',
-      prompt: '规划超时测试',
+    const planner = new WorkflowDraftPlanner(adapters, makeMockRadar())
+
+    // 1. Happy path + bounded log replay + no silentTimeoutMs + 15-min hard cap.
+    nextChunks = Array.from({ length: 40 }, (_, idx) => ({
+      stream: 'stdout' as const,
+      text: `chunk_${idx}_${'x'.repeat(3000)}\n`
+    }))
+    const beforeMs = Date.now()
+    const okStart = planner.start({
+      requestId: 'plan_async_ok_01',
+      prompt: '异步起草成功测试',
       workspacePolicy: 'none'
     })
-    expect(timedOutRes.ok).toBe(false)
-    if (!timedOutRes.ok) {
-      expect(timedOutRes.code).toBe('PROCESS_TEARDOWN_TIMEOUT')
+    expect(okStart.ok).toBe(true)
+    if (!okStart.ok) {
+      return
     }
+    const okOut = await collectPlan(planner, okStart.data.planId)
+    const firstReq = capturedReqs[0]
+    expect(firstReq?.armTurnTimeout).toBe(false)
+    expect(firstReq?.silentTimeoutMs).toBeUndefined()
+    expect(PLANNER_HARD_TIMEOUT_MS).toBe(15 * 60 * 1000)
+    expect((firstReq?.hardDeadlineMs ?? 0) - beforeMs).toBeGreaterThanOrEqual(
+      PLANNER_HARD_TIMEOUT_MS - 1_000
+    )
+    expect(okOut.terminal.status).toBe('succeeded')
+    expect(okOut.terminal.result?.title).toBe('异步起草示例')
+    const statuses = okOut.events
+      .filter((e) => e.type === 'plan.status_changed')
+      .map((e) => (e.payload as { status: string }).status)
+    expect(statuses).toEqual(['starting', 'generating', 'parsing', 'succeeded'])
 
-    // Cancel while radar.listClis is still pending -> must never spawn CLI.
+    // Late subscriber replay obeys memory cap on buffered log events.
+    const lateLogs: WorkflowEventRecord[] = []
+    planner.subscribe('plan_async_ok_01', 0, true, (evt) => {
+      if (evt.type === 'plan.log_chunk') {
+        lateLogs.push(evt)
+      }
+    })
+    const replayedBytes = lateLogs.reduce(
+      (sum, evt) =>
+        sum + Buffer.byteLength(String((evt.payload as { chunk: string }).chunk), 'utf8'),
+      0
+    )
+    expect(replayedBytes).toBeLessThanOrEqual(PLANNER_LOG_BUFFER_MAX_BYTES)
+
+    // 2. Hard deadline timeout -> distinct message with tail log in detail.
+    nextChunks = []
+    nextExit = {
+      exitCode: null,
+      timedOut: true,
+      cancelled: false,
+      rawStdoutTail: 'still streaming reasoning tokens',
+      rawStderrTail: ''
+    }
+    const hardStart = planner.start({
+      requestId: 'plan_timeout_hard_01',
+      prompt: '规划硬上限超时测试',
+      workspacePolicy: 'none'
+    })
+    expect(hardStart.ok).toBe(true)
+    if (!hardStart.ok) {
+      return
+    }
+    const hardOut = await collectPlan(planner, hardStart.data.planId)
+    expect(hardOut.terminal.status).toBe('failed')
+    expect(hardOut.terminal.errorCode).toBe('PROCESS_TEARDOWN_TIMEOUT')
+    expect(hardOut.terminal.errorMessage).toContain('15 分钟')
+    expect(hardOut.terminal.detail).toContain('still streaming reasoning tokens')
+
+    // 3. Non-zero CLI exit with non-JSON error output -> distinct error summary + tail log detail.
+    nextExit = {
+      exitCode: 2,
+      timedOut: false,
+      cancelled: false,
+      rawStdoutTail: 'Fatal: model quota exhausted',
+      rawStderrTail: 'Error 429 rate limit'
+    }
+    const cliErrStart = planner.start({
+      requestId: 'plan_cli_exit_01',
+      prompt: '规划 CLI 退出报错测试',
+      workspacePolicy: 'none'
+    })
+    expect(cliErrStart.ok).toBe(true)
+    if (!cliErrStart.ok) {
+      return
+    }
+    const cliErrOut = await collectPlan(planner, cliErrStart.data.planId)
+    expect(cliErrOut.terminal.status).toBe('failed')
+    expect(cliErrOut.terminal.errorCode).toBe('INTERNAL_ERROR')
+    expect(cliErrOut.terminal.errorMessage).toContain('退出码 2')
+    expect(cliErrOut.terminal.detail).toContain('Error 429 rate limit')
+
+    // 4. Cancel while radar.listClis is still pending -> must never spawn CLI.
     spawnCount = 0
     let releaseRadar!: () => void
     const slowRadar = {
@@ -566,19 +758,21 @@ describe('Phase 4A: AI draft planner parser, sanitization & cancellation', () =>
     } as unknown as CliRadarService
 
     const plannerSlow = new WorkflowDraftPlanner(adapters, slowRadar)
-    const pendingSlow = plannerSlow.generate({
+    const slowStart = plannerSlow.start({
       requestId: 'plan_radar_cancel_01',
       prompt: '雷达等待期取消',
       workspacePolicy: 'none'
     })
+    expect(slowStart.ok).toBe(true)
+    if (!slowStart.ok) {
+      return
+    }
+    const slowOutPromise = collectPlan(plannerSlow, slowStart.data.planId)
     await new Promise((r) => setTimeout(r, 10))
     expect(await plannerSlow.cancel('plan_radar_cancel_01')).toBe(true)
     releaseRadar()
-    const slowRes = await pendingSlow
-    expect(slowRes.ok).toBe(false)
-    if (!slowRes.ok) {
-      expect(slowRes.code).toBe('RUNTIME_RESTART_INTERRUPTED')
-    }
+    const slowOut = await slowOutPromise
+    expect(slowOut.terminal.status).toBe('cancelled')
     expect(spawnCount).toBe(0)
   })
 })

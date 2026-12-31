@@ -1,5 +1,4 @@
 import { lstat } from 'node:fs/promises'
-import { resolve } from 'node:path'
 import type { BlueprintOutputPromotion } from '../../../../shared/workflow/workflow-phase6a-types'
 import type {
   ArtifactManifest,
@@ -12,6 +11,7 @@ import { readTargetBaseIndex } from './directory-snapshot'
 import { retargetNamedPath, retargetRelativePath } from './promotion-plan'
 import { discardSandboxTree, markSandboxRetained, reclaimWorkflowSandboxes } from './sandbox-gc'
 import { promoteRunSandboxes, readEphemeralBaseline } from './sandbox-output-promoter'
+import { isSameDirectoryPath } from './workspace-track'
 
 const MAX_STORED_PATHS = 50
 
@@ -93,7 +93,7 @@ export async function promoteCompletedBlueprintOutputs(
     return
   }
   for (const part of promoted.parts) {
-    if (part.retainSandbox || resolve(part.sandboxDir) === resolve(targetDir)) {
+    if (part.retainSandbox || isSameDirectoryPath(part.sandboxDir, targetDir)) {
       continue
     }
     const node = runtimeNodes.get(part.nodeId)

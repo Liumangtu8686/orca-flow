@@ -41,6 +41,7 @@ export const BlueprintNodeSchema = z.discriminatedUnion('nodeKind', [
     effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).nullable(),
     prompt: z.string().min(1).max(32768),
     readonly: z.boolean(),
+    sessionContinuity: z.enum(['continue_track', 'fresh']).optional(),
     workspacePolicy: workspace.optional()
   }),
   z.strictObject({
@@ -55,11 +56,19 @@ export const BlueprintNodeSchema = z.discriminatedUnion('nodeKind', [
     instructions: z.string().max(32768).optional()
   })
 ])
+export const BlueprintWorkspaceBindingSchema = z.strictObject({
+  workspacePolicy: workspace,
+  workspaceLabel: z.string().max(240),
+  repoPath: z.string().max(4096),
+  baseRef: z.string().max(240)
+})
 export const BlueprintDefinitionSchema = z
   .strictObject({
     groupId: BlueprintIdSchema,
     name: z.string().trim().min(1).max(120),
     description: z.string().max(4096).default(''),
+    executionSpace: z.enum(['auto', 'direct_repo', 'isolated_copy']).optional(),
+    workspaceBinding: BlueprintWorkspaceBindingSchema.nullable().optional(),
     sortOrder: z.number().int().min(-100000).max(100000).default(0),
     inputs: z
       .array(

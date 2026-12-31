@@ -1,12 +1,15 @@
-import React, { useMemo, useState } from 'react'
-import { Loader2, Plus, Sparkles } from 'lucide-react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { Plus, Sparkles } from 'lucide-react'
 import { useWorkflowOrchestratorStore } from '../store/orchestrator-store'
+import type { BlueprintAiPlanTaskState } from '../store/orchestrator-types'
 import { pickDefaultAiTarget } from '../utils/blueprint-distill'
+import { BlueprintPlanProgressPanel } from './BlueprintPlanProgressPanel'
 import { ModelEffortPopover } from './ModelEffortPopover'
 import { cliDisplayName } from './status-helpers'
 
 type BlueprintEmptyCanvasProps = {
   aiDraftPlanning: boolean
+  aiPlanTask?: BlueprintAiPlanTaskState | null
   onDraftWithAi?: (instruction: string) => void
   onCancelAiDraft?: () => void
   onAddFirstStage?: () => void
@@ -14,11 +17,23 @@ type BlueprintEmptyCanvasProps = {
 
 export function BlueprintEmptyCanvas({
   aiDraftPlanning,
+  aiPlanTask = null,
   onDraftWithAi,
   onCancelAiDraft,
   onAddFirstStage
 }: BlueprintEmptyCanvasProps): React.JSX.Element {
-  const [emptyPrompt, setEmptyPrompt] = useState('')
+  const [emptyPrompt, setEmptyPrompt] = useState(() => aiPlanTask?.prompt ?? '')
+  const hydratedPlanIdRef = useRef<string | null>(aiPlanTask?.planId ?? null)
+
+  useEffect(() => {
+    if (!aiPlanTask?.prompt) {
+      return
+    }
+    if (hydratedPlanIdRef.current !== aiPlanTask.planId || !emptyPrompt.trim()) {
+      hydratedPlanIdRef.current = aiPlanTask.planId
+      setEmptyPrompt(aiPlanTask.prompt)
+    }
+  }, [aiPlanTask?.planId, aiPlanTask?.prompt, emptyPrompt])
   const clis = useWorkflowOrchestratorStore((s) => s.clis)
   const clisLoading = useWorkflowOrchestratorStore((s) => s.clisLoading)
   const refreshClis = useWorkflowOrchestratorStore((s) => s.refreshClis)
@@ -97,8 +112,7 @@ export function BlueprintEmptyCanvas({
           </div>
         ) : null}
         <p className="text-xs leading-relaxed text-[#A1A1AA]">
-          用一句话描述你的目标流程，AI
-          会自动生成阶段、节点与流转条件并落到画布上供你微调，不会自动运行。
+          描述目标流程，AI 生成可编辑草稿，不会自动运行。
         </p>
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-2.5">
@@ -119,8 +133,16 @@ export function BlueprintEmptyCanvas({
                 }
               }
             }}
-            placeholder="例如：先由主模型实现功能并补单测，再并行跑本地检查与独立代码复审，最后人工复核放行…"
+            placeholder="例如：让一个 AI 沿轨道完成同步上游、冲突处理、校验与发布（关键步骤前人工确认）；或先实现再换另一模型独立盲审…"
             className="w-full resize-none rounded-xl border border-white/[0.1] bg-[#0B0B0D] p-3 text-[13px] leading-relaxed text-[#F4F4F5] placeholder:text-[#52525B] focus:border-[#10B981]/60 focus:outline-none disabled:opacity-50"
+          />
+
+          <BlueprintPlanProgressPanel
+            task={aiPlanTask}
+            kind="draft"
+            onCancel={onCancelAiDraft}
+            cancelTestId="blueprint-empty-ai-cancel-btn"
+            testIdPrefix="blueprint-empty-ai"
           />
 
           <div className="flex items-center justify-between gap-2">
@@ -135,24 +157,7 @@ export function BlueprintEmptyCanvas({
               <span>手动添加第一阶段</span>
             </button>
 
-            {aiDraftPlanning ? (
-              <div className="flex items-center gap-1.5">
-                <span className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#1C1C1F] px-3 text-xs text-[#A1A1AA]">
-                  <Loader2 size={12} className="animate-spin" aria-hidden />
-                  <span>正在起草流程…</span>
-                </span>
-                {onCancelAiDraft ? (
-                  <button
-                    type="button"
-                    data-testid="blueprint-empty-ai-cancel-btn"
-                    onClick={onCancelAiDraft}
-                    className="inline-flex h-8 items-center rounded-lg border border-white/[0.1] px-2.5 text-xs text-[#D4D4D8] hover:bg-[#232327]"
-                  >
-                    取消
-                  </button>
-                ) : null}
-              </div>
-            ) : (
+            {!aiDraftPlanning ? (
               <button
                 type="submit"
                 data-testid="blueprint-empty-ai-submit-btn"
@@ -160,9 +165,9 @@ export function BlueprintEmptyCanvas({
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#10B981] px-3.5 text-xs font-semibold text-[#052E20] transition-colors hover:bg-[#34D399] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Sparkles size={12} aria-hidden />
-                <span>AI 起草流程</span>
+                <span>生成草稿</span>
               </button>
-            )}
+            ) : null}
           </div>
         </form>
       </div>

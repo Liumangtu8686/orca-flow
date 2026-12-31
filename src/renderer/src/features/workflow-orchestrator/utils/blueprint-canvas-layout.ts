@@ -91,8 +91,21 @@ export type FeedbackRiserStem = {
   toY: number
 }
 
+export type FeedbackTargetLane = {
+  targetNodeId: string
+  targetTitle: string
+  laneY: number
+  minX: number
+  maxX: number
+  riserX: number
+  toY: number
+  maxLoops: number
+  drops: FeedbackDropStem[]
+}
+
 export type UnifiedFeedbackBusLayout = {
   busY: number
+  maxBusY: number
   minX: number
   maxX: number
   labelX: number
@@ -100,6 +113,7 @@ export type UnifiedFeedbackBusLayout = {
   maxLoops: number
   drops: FeedbackDropStem[]
   risers: FeedbackRiserStem[]
+  lanes: FeedbackTargetLane[]
 }
 
 export type AddStageSlotLayout = {
@@ -137,8 +151,9 @@ function buildFeedbackBus(
   nodeById: Record<string, NodeCardLayout>,
   maxStageBottom: number
 ): UnifiedFeedbackBusLayout | null {
-  const drops: FeedbackDropStem[] = []
-  const targetIds = new Set<string>()
+  const baseBusY = maxStageBottom + FEEDBACK_BUS_GAP_Y
+  const targetOrder: string[] = []
+  const dropsByTarget = new Map<string, FeedbackDropStem[]>()
   const maxLoopsSet = new Set<number>()
 
   for (const layout of nodes) {
@@ -150,37 +165,60 @@ function buildFeedbackBus(
     if (!target || target.stageIndex >= layout.stageIndex) {
       continue
     }
-    drops.push({
+    let list = dropsByTarget.get(policy.targetNodeId)
+    if (!list) {
+      list = []
+      dropsByTarget.set(policy.targetNodeId, list)
+      targetOrder.push(policy.targetNodeId)
+    }
+    const laneY = baseBusY + targetOrder.indexOf(policy.targetNodeId) * 28
+    list.push({
       fromNodeId: layout.node.nodeId,
       targetNodeId: policy.targetNodeId,
       maxLoops: policy.maxLoops,
       x: layout.bottomPort.x,
       fromY: layout.bottomPort.y,
-      busY: maxStageBottom + FEEDBACK_BUS_GAP_Y
+      busY: laneY
     })
-    targetIds.add(policy.targetNodeId)
     maxLoopsSet.add(policy.maxLoops)
   }
 
-  if (drops.length === 0) {
+  if (targetOrder.length === 0) {
     return null
   }
 
-  const busY = maxStageBottom + FEEDBACK_BUS_GAP_Y
-  const risers: FeedbackRiserStem[] = [...targetIds].map((targetNodeId) => {
+  const lanes: FeedbackTargetLane[] = targetOrder.map((targetNodeId, idx) => {
     const target = nodeById[targetNodeId]!
+    const laneY = baseBusY + idx * 28
+    const laneDrops = dropsByTarget.get(targetNodeId) ?? []
+    const xs = [...laneDrops.map((d) => d.x), target.bottomPort.x]
+    const laneMaxLoops = Math.max(...laneDrops.map((d) => d.maxLoops))
     return {
       targetNodeId,
       targetTitle: target.node.title,
-      x: target.bottomPort.x,
-      busY,
-      toY: target.bottomPort.y
+      laneY,
+      minX: Math.min(...xs),
+      maxX: Math.max(...xs),
+      riserX: target.bottomPort.x,
+      toY: target.bottomPort.y,
+      maxLoops: laneMaxLoops,
+      drops: laneDrops.map((d) => ({ ...d, busY: laneY }))
     }
   })
+
+  const drops = lanes.flatMap((lane) => lane.drops)
+  const risers: FeedbackRiserStem[] = lanes.map((lane) => ({
+    targetNodeId: lane.targetNodeId,
+    targetTitle: lane.targetTitle,
+    x: lane.riserX,
+    busY: lane.laneY,
+    toY: lane.toY
+  }))
 
   const allXs = [...drops.map((d) => d.x), ...risers.map((r) => r.x)]
   const minX = Math.min(...allXs)
   const maxX = Math.max(...allXs)
+  const maxBusY = lanes.at(-1)?.laneY ?? baseBusY
   const labelX = (minX + maxX) / 2
   const maxLoops = maxLoopsSet.size === 1 ? [...maxLoopsSet][0]! : Math.max(...maxLoopsSet)
   const labelText =
@@ -189,14 +227,16 @@ function buildFeedbackBus(
       : `驳回退回 · 最多 ${maxLoops} 次`
 
   return {
-    busY,
+    busY: baseBusY,
+    maxBusY,
     minX,
     maxX,
     labelX,
     labelText,
     maxLoops,
     drops,
-    risers
+    risers,
+    lanes
   }
 }
 
@@ -377,7 +417,7 @@ export function computeBlueprintCanvasLayout(
   const contentRight =
     stages.length > 0 ? lastStageRight + trailingPad : CANVAS_PAD_X * 2 + stageWidth
   const contentBottom = feedbackBus
-    ? feedbackBus.busY + FEEDBACK_BUS_BOTTOM_PAD
+    ? feedbackBus.maxBusY + FEEDBACK_BUS_BOTTOM_PAD
     : maxStageBottom + CANVAS_PAD_TOP
 
   return {

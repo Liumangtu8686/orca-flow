@@ -19,6 +19,12 @@ export default function WorkflowOrchestratorConsole(): React.JSX.Element {
   const refreshTemplates = useWorkflowOrchestratorStore((s) => s.refreshTemplates)
   const refreshPlannerModelPref = useWorkflowOrchestratorStore((s) => s.refreshPlannerModelPref)
   const refreshBlueprintCatalog = useWorkflowOrchestratorStore((s) => s.refreshBlueprintCatalog)
+  const rehydrateBlueprintPlanStatuses = useWorkflowOrchestratorStore(
+    (s) => s.rehydrateBlueprintPlanStatuses
+  )
+  const detachBlueprintPlanStreams = useWorkflowOrchestratorStore(
+    (s) => s.detachBlueprintPlanStreams
+  )
   const syncSubscriptions = useWorkflowOrchestratorStore((s) => s.syncSubscriptions)
   const disposeAllSubscriptions = useWorkflowOrchestratorStore((s) => s.disposeAllSubscriptions)
   const [noticeFading, setNoticeFading] = useState(false)
@@ -46,10 +52,11 @@ export default function WorkflowOrchestratorConsole(): React.JSX.Element {
     void refreshClis(false)
     void refreshTemplates()
     void refreshPlannerModelPref()
-    void refreshBlueprintCatalog()
+    void refreshBlueprintCatalog().then(() => rehydrateBlueprintPlanStatuses())
     syncSubscriptions()
     return () => {
       disposeAllSubscriptions()
+      detachBlueprintPlanStreams()
     }
   }, [
     refreshRuns,
@@ -57,6 +64,8 @@ export default function WorkflowOrchestratorConsole(): React.JSX.Element {
     refreshTemplates,
     refreshPlannerModelPref,
     refreshBlueprintCatalog,
+    rehydrateBlueprintPlanStatuses,
+    detachBlueprintPlanStreams,
     syncSubscriptions,
     disposeAllSubscriptions
   ])

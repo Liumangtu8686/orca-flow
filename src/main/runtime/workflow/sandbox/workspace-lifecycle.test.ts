@@ -62,6 +62,59 @@ describe('workspace lifecycle', () => {
         ]
       })
     ).toBe('direct')
+    // Serial Git track with continue_track or merge/commit/release signals auto-routes to direct_repo
+    expect(
+      selectWorkspaceTrack({
+        git: true,
+        executionSpace: 'auto',
+        blueprintTitle: '同步上游并发版',
+        stages: [
+          { nodes: [{ nodeKind: 'ai', prompt: '执行 git merge upstream/main 并解决冲突' }] },
+          { nodes: [{ nodeKind: 'shell', command: 'pnpm test' }] },
+          { nodes: [{ nodeKind: 'human_gate' }] },
+          {
+            nodes: [
+              {
+                nodeKind: 'ai',
+                sessionContinuity: 'continue_track',
+                prompt: '提交并推送 git push --tags'
+              }
+            ]
+          }
+        ]
+      })
+    ).toBe('direct')
+    // Parallel writers in one stage ALWAYS auto-route to isolated_copy even on Git release flow
+    expect(
+      selectWorkspaceTrack({
+        git: true,
+        executionSpace: 'auto',
+        blueprintTitle: '并行实现与发版',
+        stages: [
+          {
+            nodes: [
+              { nodeKind: 'ai', prompt: '修改模块 A 并 commit' },
+              { nodeKind: 'ai', prompt: '修改模块 B 并 commit' }
+            ]
+          }
+        ]
+      })
+    ).toBe('isolated')
+    // Explicit overrides are respected
+    expect(
+      selectWorkspaceTrack({
+        git: true,
+        executionSpace: 'direct_repo',
+        stages: [{ nodes: [{ nodeKind: 'shell' }] }]
+      })
+    ).toBe('direct')
+    expect(
+      selectWorkspaceTrack({
+        git: true,
+        executionSpace: 'isolated_copy',
+        stages: [{ nodes: [{ nodeKind: 'ai', sessionContinuity: 'continue_track' }] }]
+      })
+    ).toBe('isolated')
   })
 
   it('stages non-git sandboxes on the target drive unless a sandbox root is configured', () => {

@@ -80,6 +80,28 @@ export const WorkflowGateDecideParams = lazyZodSchema(() =>
     nodeId: z.string().regex(/^[a-z][a-z0-9_-]{1,31}$/),
     decision: z.enum(['approve', 'reject']),
     comment: z.string().max(8192).optional(),
+    targetNodeId: z
+      .string()
+      .regex(/^[a-z][a-z0-9_-]{1,31}$/)
+      .optional(),
+    idempotencyKey: key,
+    expectedRevision: z.number().int().min(0).optional(),
+    expectedAttemptSeq: z.number().int().min(0).optional()
+  })
+)
+export const WorkflowBlueprintRecoverParams = lazyZodSchema(() =>
+  z.strictObject({
+    runId,
+    nodeId: z.string().regex(/^[a-z][a-z0-9_-]{1,31}$/),
+    action: z.enum(['rerun_node', 'skip_node', 'rollback_to_upstream']),
+    targetNodeId: z
+      .string()
+      .regex(/^[a-z][a-z0-9_-]{1,31}$/)
+      .optional(),
+    promptOverride: z.string().max(32768).optional(),
+    syncToBlueprint: z.boolean().optional(),
+    comment: z.string().max(8192).optional(),
+    clearSession: z.boolean().optional(),
     idempotencyKey: key,
     expectedRevision: z.number().int().min(0).optional(),
     expectedAttemptSeq: z.number().int().min(0).optional()

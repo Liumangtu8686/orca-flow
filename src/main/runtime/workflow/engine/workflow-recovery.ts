@@ -51,8 +51,9 @@ export async function recoverWorkflowOnStartup(
 
   // 2-4. Reconcile Running, Paused, WaitingApproval nodes and dispatched injections.
   for (const run of db.listRuns()) {
+    const emitted: WorkflowEventRecord[] = []
+    let hadInterruptedNode = false
     for (const node of db.listNodes(run.runId)) {
-      const emitted: WorkflowEventRecord[] = []
       if (node.status === 'Running') {
         db.transaction(() => {
           const prev = node.status
@@ -62,12 +63,13 @@ export async function recoverWorkflowOnStartup(
           node.workspaceIntegrity = 'unverified_interrupted'
           node.lastError = {
             code: 'RUNTIME_RESTART_INTERRUPTED',
-            message: 'Runtime restarted while node was running',
+            message: '应用重启导致执行中断，已停滞等待恢复处理',
             recoverable: true
           }
           node.finishedAt = now
           engine.recordStatusTransition(node, prev, 'crash_recovered', now, emitted)
         })
+        hadInterruptedNode = true
         recoveredNodes += 1
       } else if (
         (node.status === 'Paused' || node.status === 'WaitingApproval') &&
@@ -90,6 +92,7 @@ export async function recoverWorkflowOnStartup(
             }
             engine.recordStatusTransition(node, prev, 'startup_sandbox_missing', now, emitted)
           })
+          hadInterruptedNode = true
           recoveredNodes += 1
         }
       }
@@ -101,6 +104,40 @@ export async function recoverWorkflowOnStartup(
           db.upsertInjection(inj)
         }
       }
+    }
+
+    if (run.blueprintState && run.state === 'Running') {
+      const latestNodes = db.listNodes(run.runId)
+      const hasWaitingGate = latestNodes.some((n) => n.status === 'WaitingApproval')
+      const hasErrorNode = latestNodes.some((n) => n.status === 'Error')
+      if (hadInterruptedNode || hasErrorNode || !hasWaitingGate) {
+        db.transaction(() => {
+          const state = run.blueprintState!
+          state.transitioning = false
+          state.pendingReject = null
+          state.sessionHold = 'stalled'
+          db.blueprints.saveState(run.runId, state, now)
+          db.updateRunState(run.runId, 'Paused', now)
+          emitted.push(
+            db.appendEvent(
+              run.runId,
+              'run.lifecycle',
+              { state: 'Paused', reason: 'runtime_restart_interrupted' },
+              now
+            )
+          )
+        })
+      }
+    } else if (
+      hadInterruptedNode &&
+      run.state === 'Running' &&
+      run.spec.orchestrationMode !== 'autonomous'
+    ) {
+      db.updateRunState(run.runId, 'Paused', now)
+    }
+
+    if (emitted.length > 0) {
+      engine.broadcastEvents(emitted)
     }
 
     if (run.spec.orchestrationMode === 'autonomous') {

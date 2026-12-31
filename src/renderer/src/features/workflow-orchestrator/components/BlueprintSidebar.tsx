@@ -5,6 +5,7 @@ import {
   UNGROUPED_BLUEPRINT_GROUP_ID,
   type WorkflowBlueprint
 } from '../../../../../shared/workflow/workflow-types'
+import { isBlueprintPlanRunningStatus } from '../store/orchestrator-blueprint-ai-actions'
 import { useWorkflowOrchestratorStore } from '../store/orchestrator-store'
 import { DRAFT_BLUEPRINT_ID } from '../utils/blueprint-distill'
 import { BlueprintCreateGroupModal } from './BlueprintCreateModals'
@@ -75,6 +76,7 @@ export function BlueprintSidebar(): React.JSX.Element {
   const draftBlueprint = useWorkflowOrchestratorStore((s) => s.draftBlueprint)
   const loading = useWorkflowOrchestratorStore((s) => s.blueprintsLoading)
   const selectedBlueprintId = useWorkflowOrchestratorStore((s) => s.selectedBlueprintId)
+  const planTasksById = useWorkflowOrchestratorStore((s) => s.blueprintPlanTasksById)
   const selectBlueprint = useWorkflowOrchestratorStore((s) => s.selectBlueprint)
   const startNewBlueprintDraft = useWorkflowOrchestratorStore((s) => s.startNewBlueprintDraft)
   const createBlueprintGroup = useWorkflowOrchestratorStore((s) => s.createBlueprintGroup)
@@ -156,6 +158,9 @@ export function BlueprintSidebar(): React.JSX.Element {
                 bp={draftBlueprint}
                 active={selectedBlueprintId === DRAFT_BLUEPRINT_ID}
                 isDraft
+                isGenerating={isBlueprintPlanRunningStatus(
+                  planTasksById[DRAFT_BLUEPRINT_ID]?.status
+                )}
                 groups={groups}
                 onSelect={() => void selectBlueprint(DRAFT_BLUEPRINT_ID)}
                 onRename={(name) => renameBlueprint(DRAFT_BLUEPRINT_ID, name)}
@@ -185,6 +190,9 @@ export function BlueprintSidebar(): React.JSX.Element {
                       key={bp.blueprintId}
                       bp={bp}
                       active={bp.blueprintId === selectedBlueprintId}
+                      isGenerating={isBlueprintPlanRunningStatus(
+                        planTasksById[bp.blueprintId]?.status
+                      )}
                       groups={groups}
                       onSelect={() => void selectBlueprint(bp.blueprintId)}
                       onRename={(name) => renameBlueprint(bp.blueprintId, name)}
@@ -236,6 +244,9 @@ export function BlueprintSidebar(): React.JSX.Element {
                         key={bp.blueprintId}
                         bp={bp}
                         active={bp.blueprintId === selectedBlueprintId}
+                        isGenerating={isBlueprintPlanRunningStatus(
+                          planTasksById[bp.blueprintId]?.status
+                        )}
                         groups={groups}
                         onSelect={() => void selectBlueprint(bp.blueprintId)}
                         onRename={(name) => renameBlueprint(bp.blueprintId, name)}

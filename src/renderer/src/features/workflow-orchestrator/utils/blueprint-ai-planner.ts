@@ -1,44 +1,21 @@
 import type {
   BlueprintNode,
-  BlueprintStage,
   WorkflowBlueprint
 } from '../../../../../shared/workflow/workflow-phase6a-types'
+import {
+  convertPlannedStagesToBlueprintStages,
+  deriveConciseBlueprintTitle
+} from '../../../../../shared/workflow/workflow-blueprint-planner'
 import type {
   CliRadarEntry,
+  NodeSessionContinuity,
   WorkflowCliId,
-  WorkflowEffort,
-  WorkflowTemplateStageSpec
+  WorkflowEffort
 } from '../../../../../shared/workflow/workflow-types'
 import { friendlyCliToolName } from '../../../../../shared/workflow/workflow-error-copy'
-import {
-  buildAiPromptWithGoalRef,
-  DEFAULT_DRAFT_BLUEPRINT_NAME,
-  pickDefaultAiTarget,
-  sanitizeBlueprintStages,
-  slugNodeId,
-  slugStageId
-} from './blueprint-distill'
+import { pickDefaultAiTarget } from './blueprint-distill'
 
-export function deriveConciseBlueprintTitle(
-  plannedTitle: string | null | undefined,
-  rawPrompt: string
-): string {
-  const fromPlan = (plannedTitle ?? '')
-    .replace(/[《》「」【】"']/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-  if (fromPlan && fromPlan !== DEFAULT_DRAFT_BLUEPRINT_NAME) {
-    return fromPlan.slice(0, 22)
-  }
-  const firstClause = rawPrompt
-    .replace(/^(请|帮我|我想|做一个|生成一个|搭建一个|设计一个|创建一个)/, '')
-    .split(/[，。！？\n;；]/)[0]
-    ?.trim()
-  if (firstClause && firstClause.length >= 2) {
-    return firstClause.slice(0, 20)
-  }
-  return DEFAULT_DRAFT_BLUEPRINT_NAME
-}
+export { convertPlannedStagesToBlueprintStages, deriveConciseBlueprintTitle }
 
 export function summarizeBlueprintForPlanner(blueprint: WorkflowBlueprint): string {
   return blueprint.stages
@@ -53,122 +30,14 @@ export function summarizeBlueprintForPlanner(blueprint: WorkflowBlueprint): stri
             return `${n.title}[人工门禁${back}]`
           }
           const modelSuffix = n.model ? `/${n.model}` : ''
+          const continuityTag = n.sessionContinuity === 'continue_track' ? ',沿用主会话' : ''
           const back = n.rejectPolicy ? `,退回:${n.rejectPolicy.targetNodeId}` : ''
-          return `${n.title}[${n.cliId}${modelSuffix}${n.readonly ? ',只读' : ''}${back}]`
+          return `${n.title}[${n.cliId}${modelSuffix}${n.readonly ? ',只读' : ''}${continuityTag}${back}]`
         })
         .join(' + ')
       return `阶段${idx + 1}(${stage.title}): ${nodeSummary}`
     })
     .join('\n')
-}
-
-/** Converts WorkflowDraftPlanner stages into validated Blueprint stages without auto-running. */
-export function convertPlannedStagesToBlueprintStages(
-  plannedStages: readonly WorkflowTemplateStageSpec[],
-  allowedInputKeys: ReadonlySet<string> = new Set(['goal', 'directory']),
-  clis: readonly CliRadarEntry[] = []
-): BlueprintStage[] {
-  const cliById = new Map(clis.map((c) => [c.id, c]))
-  const hasAnyInstalledCli = clis.some(
-    (c) => c.adapterRegistered && c.installed && c.id !== 'shell' && c.id !== 'custom'
-  )
-  const usedStageIds = new Set<string>()
-  const usedNodeIds = new Set<string>()
-  const stages: BlueprintStage[] = []
-  let firstExecNodeId: string | null = null
-
-  plannedStages.forEach((rawStage, stageIdx) => {
-    const nodes: BlueprintNode[] = []
-    let wantsHumanGate = false
-
-    for (const rawNode of rawStage.nodes) {
-      if (rawNode.approvalPolicy === 'after_run' || rawNode.approvalPolicy === 'both') {
-        wantsHumanGate = true
-      }
-      const nodeId = slugNodeId(rawNode.title, `step_${stageIdx + 1}`, usedNodeIds)
-      if (stageIdx === 0 && !firstExecNodeId) {
-        firstExecNodeId = nodeId
-      }
-
-      if (rawNode.cliId === 'shell') {
-        // Never interpolate user multiline {{input.goal}} into shell commands (Windows safety).
-        const safeCommand = rawNode.prompt.replace(/\{\{\s*input\.goal\s*\}\}/g, '').trim()
-        nodes.push({
-          nodeId,
-          title: rawNode.title.trim() || '本地校验',
-          nodeKind: 'shell',
-          command: safeCommand || 'echo ok',
-          rejectPolicy:
-            stageIdx > 0 && firstExecNodeId ? { targetNodeId: firstExecNodeId, maxLoops: 2 } : null
-        })
-      } else {
-        const isReviewer =
-          rawNode.role === 'reviewer' || rawNode.workspacePolicy === 'readonly_base'
-        const readonly = rawNode.workspacePolicy === 'readonly_base' || rawNode.role === 'reviewer'
-        const rawCliEntry = rawNode.cliId === 'custom' ? null : (cliById.get(rawNode.cliId) ?? null)
-        const needsFallback =
-          rawNode.cliId === 'custom' ||
-          (hasAnyInstalledCli && Boolean(rawCliEntry && !rawCliEntry.installed))
-        const target = needsFallback
-          ? pickDefaultAiTarget(clis, { readonlyRequired: readonly })
-          : {
-              cliId: rawNode.cliId as Exclude<typeof rawNode.cliId, 'shell' | 'custom'>,
-              model: rawNode.model ?? null,
-              effort: rawNode.effort ?? 'medium'
-            }
-        const resolvedEntry = cliById.get(target.cliId) ?? null
-        const effectiveReadonly =
-          readonly && resolvedEntry && !resolvedEntry.capabilities.readonlySupported
-            ? false
-            : readonly
-        nodes.push({
-          nodeId,
-          title: rawNode.title.trim() || 'AI 处理',
-          nodeKind: 'ai',
-          cliId: target.cliId,
-          model: target.model,
-          effort: target.effort,
-          prompt: buildAiPromptWithGoalRef(rawNode.prompt, stageIdx),
-          readonly: effectiveReadonly,
-          rejectPolicy:
-            stageIdx > 0 && isReviewer && firstExecNodeId
-              ? { targetNodeId: firstExecNodeId, maxLoops: 2 }
-              : null
-        })
-      }
-    }
-
-    if (nodes.length > 0) {
-      const stageTitle =
-        nodes.length === 1
-          ? nodes[0]!.title
-          : stageIdx === 0
-            ? '拆解与实现'
-            : `协同处理 ${stageIdx + 1}`
-      stages.push({
-        stageId: slugStageId(`stage_${stageIdx + 1}`, `stage_${stageIdx + 1}`, usedStageIds),
-        title: stageTitle,
-        nodes
-      })
-    }
-
-    if (wantsHumanGate && firstExecNodeId && stageIdx === plannedStages.length - 1) {
-      stages.push({
-        stageId: slugStageId('stage_approval', 'stage_approval', usedStageIds),
-        title: '人工拍板',
-        nodes: [
-          {
-            nodeId: slugNodeId('human_gate', 'gate_final', usedNodeIds),
-            title: '人工复核并放行',
-            nodeKind: 'human_gate',
-            rejectPolicy: { targetNodeId: firstExecNodeId, maxLoops: 2 }
-          }
-        ]
-      })
-    }
-  })
-
-  return sanitizeBlueprintStages(stages, allowedInputKeys)
 }
 
 export type BlueprintModelChoice = {
@@ -186,6 +55,7 @@ export type BlueprintNodeFormDraft = {
   aiModel: string | null
   aiEffort: WorkflowEffort
   aiReadonly: boolean
+  aiSessionContinuity: NodeSessionContinuity
   prompt: string
   command: string
   instructions: string
@@ -268,6 +138,10 @@ export function toInitialNodeFormDraft(
     aiModel: node.nodeKind === 'ai' ? node.model : defaultTarget.model,
     aiEffort: node.nodeKind === 'ai' ? node.effort : defaultTarget.effort,
     aiReadonly: node.nodeKind === 'ai' ? node.readonly : false,
+    aiSessionContinuity:
+      node.nodeKind === 'ai' && node.sessionContinuity === 'continue_track'
+        ? 'continue_track'
+        : 'fresh',
     prompt: node.nodeKind === 'ai' ? node.prompt : '{{input.goal}}',
     command: node.nodeKind === 'shell' ? node.command : 'echo ok',
     instructions: node.nodeKind === 'human_gate' ? (node.instructions ?? '') : '',
@@ -342,6 +216,9 @@ export function buildUpdatedBlueprintNode(
     effort: draft.aiEffort,
     prompt: draft.prompt.trim() || '{{input.goal}}',
     readonly: draft.aiReadonly,
+    ...(draft.aiSessionContinuity === 'continue_track'
+      ? { sessionContinuity: 'continue_track' as const }
+      : { sessionContinuity: 'fresh' as const }),
     rejectPolicy
   }
 }

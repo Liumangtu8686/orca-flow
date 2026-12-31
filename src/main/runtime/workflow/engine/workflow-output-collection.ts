@@ -8,6 +8,7 @@ import type {
 import type { CliExecutionExitResult } from '../adapters/cli-adapter-types'
 import type { WorkflowEngine } from './workflow-engine'
 import { collectDirectTargetOutputs } from '../sandbox/direct-target-workspace'
+import { isDirectRepoRun } from '../sandbox/workspace-track'
 import {
   collectChatOnlyOutputs,
   collectEphemeralDirOutputs
@@ -56,7 +57,11 @@ export async function collectSuccessfulOutputs(
       saveFullSummaryFile
     })
   }
-  if (spec.workspacePolicy === 'ephemeral_dir' && preNode.worktreePath) {
+  if (
+    preNode.worktreePath &&
+    (spec.workspacePolicy === 'ephemeral_dir' ||
+      (spec.workspacePolicy === 'isolated_worktree' && isDirectRepoRun(run)))
+  ) {
     const direct = await collectDirectTargetOutputs({
       runId: run.runId,
       nodeId,
@@ -70,17 +75,19 @@ export async function collectSuccessfulOutputs(
     if (direct) {
       return direct
     }
-    return await collectEphemeralDirOutputs({
-      runId: run.runId,
-      nodeId,
-      attemptSeq: preNode.attemptSeq,
-      ephemeralDir: preNode.worktreePath,
-      metaDir,
-      summaryText: exit.assistantSummary,
-      fullSummaryText,
-      saveFullSummaryFile,
-      expectedArtifacts: spec.expectedArtifacts
-    })
+    if (spec.workspacePolicy === 'ephemeral_dir') {
+      return await collectEphemeralDirOutputs({
+        runId: run.runId,
+        nodeId,
+        attemptSeq: preNode.attemptSeq,
+        ephemeralDir: preNode.worktreePath,
+        metaDir,
+        summaryText: exit.assistantSummary,
+        fullSummaryText,
+        saveFullSummaryFile,
+        expectedArtifacts: spec.expectedArtifacts
+      })
+    }
   }
 
   const collected = await collectWorktreeOutputs({

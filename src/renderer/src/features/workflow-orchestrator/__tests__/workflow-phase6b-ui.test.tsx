@@ -121,10 +121,9 @@ describe('Phase 6B UX: Zero-friction draft, full editing, AI draft/adjust, hones
     // Nothing persisted to SQLite yet (anti-garbage)
     expect(createdDefs).toHaveLength(0)
 
-    // Bottom composer is greyed out with clear hint on empty canvas
-    const composerInput = screen.getByTestId('blueprint-composer-input') as HTMLTextAreaElement
-    expect(composerInput.disabled).toBe(true)
-    expect(composerInput.placeholder).toContain('先生成或添加一个节点即可派发任务')
+    // Bottom composer is completely hidden on empty canvas (0 nodes -> zero noise)
+    expect(screen.queryByTestId('blueprint-composer-input')).toBeNull()
+    expect(screen.getByTestId('blueprint-empty-ai-submit-btn').textContent).toContain('生成草稿')
 
     // Clicking + 新建 again does NOT create duplicate drafts
     fireEvent.click(addBtn)
@@ -145,63 +144,62 @@ describe('Phase 6B UX: Zero-friction draft, full editing, AI draft/adjust, hones
     const runCalls: unknown[] = []
     let currentBp: WorkflowBlueprint | null = null
 
+    const plannedPayload = {
+      plannerCliId: 'codex' as const,
+      plannerModel: 'gpt-6.1-sol',
+      plannerEffort: 'medium' as const,
+      title: '每日发布自检流',
+      rationale: '拆分为实现、并行校验与人工复核',
+      stages: [
+        {
+          edgeTransferMode: 'summary_diff' as const,
+          nodes: [
+            {
+              title: '编写代码',
+              cliId: 'codex' as const,
+              model: 'gpt-6.1-sol',
+              effort: 'high' as const,
+              role: 'executor' as const,
+              prompt: '实现核心改动',
+              workspacePolicy: 'isolated_worktree' as const,
+              approvalPolicy: 'auto' as const
+            }
+          ]
+        },
+        {
+          edgeTransferMode: 'summary_diff' as const,
+          nodes: [
+            {
+              title: '运行本地单测',
+              cliId: 'shell' as const,
+              model: null,
+              effort: null,
+              role: 'executor' as const,
+              prompt: 'pnpm test',
+              workspacePolicy: 'isolated_worktree' as const,
+              approvalPolicy: 'auto' as const
+            },
+            {
+              title: '只读代码审查',
+              cliId: 'agy' as const,
+              model: 'Gemini 4 Neon',
+              effort: 'medium' as const,
+              role: 'reviewer' as const,
+              prompt: '检查边界异常',
+              workspacePolicy: 'readonly_base' as const,
+              approvalPolicy: 'after_run' as const
+            }
+          ]
+        }
+      ]
+    }
+
     const transport: WorkflowRpcTransport = {
       call: vi.fn(async (method, params) => {
         if (method === 'workflow.plan.generate') {
           planCalls.push(params)
-          return {
-            ok: true,
-            data: {
-              requestId: 'req_1',
-              plannerCliId: 'codex',
-              plannerModel: 'gpt-6.1-sol',
-              plannerEffort: 'medium',
-              title: '每日发布自检流',
-              rationale: '拆分为实现、并行校验与人工复核',
-              stages: [
-                {
-                  edgeTransferMode: 'summary_diff',
-                  nodes: [
-                    {
-                      title: '编写代码',
-                      cliId: 'codex',
-                      model: 'gpt-6.1-sol',
-                      effort: 'high',
-                      role: 'executor',
-                      prompt: '实现核心改动',
-                      workspacePolicy: 'isolated_worktree',
-                      approvalPolicy: 'auto'
-                    }
-                  ]
-                },
-                {
-                  edgeTransferMode: 'summary_diff',
-                  nodes: [
-                    {
-                      title: '运行本地单测',
-                      cliId: 'shell',
-                      model: null,
-                      effort: null,
-                      role: 'executor',
-                      prompt: 'pnpm test',
-                      workspacePolicy: 'isolated_worktree',
-                      approvalPolicy: 'auto'
-                    },
-                    {
-                      title: '只读代码审查',
-                      cliId: 'agy',
-                      model: 'Gemini 4 Neon',
-                      effort: 'medium',
-                      role: 'reviewer',
-                      prompt: '检查边界异常',
-                      workspacePolicy: 'readonly_base',
-                      approvalPolicy: 'after_run'
-                    }
-                  ]
-                }
-              ]
-            }
-          } as never
+          const planId = (params as { requestId?: string }).requestId ?? `plan_${planCalls.length}`
+          return { ok: true, data: { planId } } as never
         }
         if (method === 'workflow.blueprint.create') {
           const def = params as WorkflowBlueprintDefinition
@@ -239,7 +237,42 @@ describe('Phase 6B UX: Zero-friction draft, full editing, AI draft/adjust, hones
         }
         return { ok: true, data: {} } as never
       }),
-      subscribeEvents: vi.fn(async () => ({ unsubscribe: () => {} }))
+      subscribeEvents: vi.fn(async ({ runId }, handlers) => {
+        queueMicrotask(() => {
+          handlers.onEvent({
+            seq: 1,
+            runId,
+            type: 'plan.status_changed',
+            payload: {
+              planId: runId,
+              status: 'generating',
+              plannerCliId: 'codex',
+              plannerModel: 'gpt-6.1-sol',
+              plannerEffort: 'medium',
+              startedAt: NOW,
+              updatedAt: NOW
+            },
+            createdAt: NOW
+          })
+          handlers.onEvent({
+            seq: 2,
+            runId,
+            type: 'plan.status_changed',
+            payload: {
+              planId: runId,
+              status: 'succeeded',
+              plannerCliId: 'codex',
+              plannerModel: 'gpt-6.1-sol',
+              plannerEffort: 'medium',
+              result: { requestId: runId, ...plannedPayload },
+              startedAt: NOW,
+              updatedAt: NOW
+            },
+            createdAt: NOW
+          })
+        })
+        return { unsubscribe: () => {} }
+      })
     }
     setWorkflowRpcTransport(transport)
 
@@ -500,10 +533,33 @@ describe('Phase 6B UX: Zero-friction draft, full editing, AI draft/adjust, hones
   })
 
   it('reuses ComposerCapsule with isolated workspace binding + 1-click clear and dispatches cleanly', async () => {
-    const bp = makeSampleBlueprint()
+    const bp: WorkflowBlueprint = {
+      ...makeSampleBlueprint(),
+      workspaceBinding: {
+        workspacePolicy: 'isolated_worktree',
+        workspaceLabel: 'orca-orchestrator',
+        repoPath: 'D:\\orca-orchestrator',
+        baseRef: 'HEAD'
+      }
+    }
     const runCalls: unknown[] = []
     const transport: WorkflowRpcTransport = {
       call: vi.fn(async (method, params) => {
+        if (method === 'workflow.blueprint.update') {
+          const p = params as {
+            definition?: { workspaceBinding?: WorkflowBlueprint['workspaceBinding'] }
+          }
+          return {
+            ok: true,
+            data: {
+              blueprint: {
+                ...bp,
+                revision: bp.revision + 1,
+                workspaceBinding: p.definition?.workspaceBinding ?? null
+              }
+            }
+          } as never
+        }
         if (method === 'workflow.blueprint.run') {
           runCalls.push(params)
           return { ok: true, data: { snapshot: makeFailedSnapshot(bp) } } as never
@@ -521,21 +577,18 @@ describe('Phase 6B UX: Zero-friction draft, full editing, AI draft/adjust, hones
       useWorkflowOrchestratorStore.setState({
         blueprintGroups: GROUPS,
         blueprints: [bp],
-        selectedBlueprintId: bp.blueprintId,
-        blueprintWorkspaceBinding: {
-          workspacePolicy: 'isolated_worktree',
-          workspaceLabel: 'orca-orchestrator',
-          repoPath: 'D:\\orca-orchestrator',
-          baseRef: 'HEAD'
-        }
+        selectedBlueprintId: bp.blueprintId
       })
     })
 
     render(<BlueprintWorkspaceStage />)
 
-    // Workspace chip displays bound repo and provides 1-click clear
+    // Unique authoritative workspace selector in top header (no standalone × clear button; switch via dropdown)
+    expect(screen.getAllByTestId('workspace-bind-trigger')).toHaveLength(1)
+    expect(screen.queryByTestId('workspace-bind-clear-btn')).toBeNull()
     expect(screen.getByTestId('workspace-bind-trigger').textContent).toContain('orca-orchestrator')
-    fireEvent.click(screen.getByTestId('workspace-bind-clear-btn'))
+    fireEvent.click(screen.getByTestId('workspace-bind-trigger'))
+    fireEvent.click(screen.getByTestId('workspace-bind-popover').querySelector('button')!)
     expect(screen.getByTestId('workspace-bind-trigger').textContent).toContain('无项目')
 
     // Dispatch with cleared repo -> both repoPath and directory input are cleared
@@ -554,22 +607,22 @@ describe('Phase 6B UX: Zero-friction draft, full editing, AI draft/adjust, hones
     })
   })
 
-  it('cancels in-flight AI draft when leaving empty draft and keeps workspace chip editable on empty canvas', async () => {
+  it('keeps in-flight AI draft alive when switching blueprints, only cancels on explicit cancel, and keeps workspace chip editable on empty canvas', async () => {
     const bp = makeSampleBlueprint()
     const cancelCalls: unknown[] = []
     const createCalls: unknown[] = []
-    let resolvePlan: ((val: unknown) => void) | null = null
+    let emitStreamEvent: ((evt: unknown) => void) | null = null
+    let startedPlanId = ''
 
     const transport: WorkflowRpcTransport = {
       call: vi.fn((method, params) => {
         if (method === 'workflow.plan.generate') {
-          return new Promise((resolve) => {
-            resolvePlan = resolve
-          }) as never
+          startedPlanId = (params as { requestId?: string }).requestId ?? 'bpplan_cancel_1'
+          return Promise.resolve({ ok: true, data: { planId: startedPlanId } }) as never
         }
         if (method === 'workflow.plan.cancel') {
           cancelCalls.push(params)
-          return Promise.resolve({ ok: true, data: { cancelled: true } }) as never
+          return Promise.resolve({ ok: true, cancelled: true }) as never
         }
         if (method === 'workflow.blueprint.create') {
           createCalls.push(params)
@@ -580,7 +633,10 @@ describe('Phase 6B UX: Zero-friction draft, full editing, AI draft/adjust, hones
         }
         return Promise.resolve({ ok: true, data: {} }) as never
       }),
-      subscribeEvents: vi.fn(async () => ({ unsubscribe: () => {} }))
+      subscribeEvents: vi.fn(async (_params, handlers) => {
+        emitStreamEvent = handlers.onEvent as (evt: unknown) => void
+        return { unsubscribe: () => {} }
+      })
     }
     setWorkflowRpcTransport(transport)
 
@@ -588,7 +644,7 @@ describe('Phase 6B UX: Zero-friction draft, full editing, AI draft/adjust, hones
       useWorkflowOrchestratorStore.setState({
         blueprintGroups: GROUPS,
         blueprints: [bp],
-        blueprintWorkspaceBinding: {
+        activeOrcaWorkspaceBinding: {
           workspacePolicy: 'isolated_worktree',
           workspaceLabel: 'orca-orchestrator',
           repoPath: 'D:\\orca-orchestrator',
@@ -600,32 +656,53 @@ describe('Phase 6B UX: Zero-friction draft, full editing, AI draft/adjust, hones
 
     render(<BlueprintWorkspaceStage />)
 
-    // Even on empty canvas, workspace chip remains clearable before running AI draft
-    expect(screen.getByTestId('workspace-bind-clear-btn')).toBeTruthy()
-    fireEvent.click(screen.getByTestId('workspace-bind-clear-btn'))
-    expect(useWorkflowOrchestratorStore.getState().blueprintWorkspaceBinding.repoPath).toBe('')
+    // Even on empty canvas (with bottom composer hidden), top header workspace chip can switch to 无项目 via dropdown
+    expect(screen.queryByTestId('blueprint-composer-input')).toBeNull()
+    expect(screen.queryByTestId('workspace-bind-clear-btn')).toBeNull()
+    fireEvent.click(screen.getByTestId('workspace-bind-trigger'))
+    fireEvent.click(screen.getByTestId('workspace-bind-popover').querySelector('button')!)
+    expect(useWorkflowOrchestratorStore.getState().draftBlueprint?.workspaceBinding).toBeNull()
 
-    // Start AI draft, then immediately navigate away to existing blueprint
+    // Start AI draft, then switch to existing blueprint -> must NOT cancel in-flight task or drop draft
     let draftPromise: Promise<boolean> | undefined
     await act(async () => {
       draftPromise = useWorkflowOrchestratorStore.getState().draftBlueprintWithAi('搭建发布流')
+      await Promise.resolve()
       await useWorkflowOrchestratorStore.getState().selectBlueprint(bp.blueprintId)
     })
 
-    expect(cancelCalls).toHaveLength(1)
-    // Even if the stale planner response resolves late, no ghost blueprint is created
+    expect(cancelCalls).toHaveLength(0)
+    expect(useWorkflowOrchestratorStore.getState().draftBlueprint).not.toBeNull()
+    expect(
+      useWorkflowOrchestratorStore.getState().blueprintPlanTasksById[DRAFT_BLUEPRINT_ID]?.status
+    ).toBe('starting')
+
+    // Explicit cancel terminates the draft cleanly and ignores any late stale stream event
     await act(async () => {
-      resolvePlan?.({
-        ok: true,
-        data: {
-          requestId: 'stale',
-          plannerCliId: 'codex',
-          plannerModel: 'gpt-6.1-sol',
-          plannerEffort: 'medium',
-          title: '幽灵流程',
-          rationale: 'stale',
-          stages: []
-        }
+      await useWorkflowOrchestratorStore.getState().cancelBlueprintAiPlan(DRAFT_BLUEPRINT_ID)
+    })
+    expect(cancelCalls).toHaveLength(1)
+    await act(async () => {
+      emitStreamEvent?.({
+        seq: 2,
+        runId: startedPlanId,
+        type: 'plan.status_changed',
+        payload: {
+          planId: startedPlanId,
+          status: 'succeeded',
+          result: {
+            requestId: startedPlanId,
+            plannerCliId: 'codex',
+            plannerModel: 'gpt-6.1-sol',
+            plannerEffort: 'medium',
+            title: '幽灵流程',
+            rationale: 'stale',
+            stages: []
+          },
+          startedAt: NOW,
+          updatedAt: NOW
+        },
+        createdAt: NOW
       })
       await draftPromise
     })

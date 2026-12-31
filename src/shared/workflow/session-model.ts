@@ -5,6 +5,7 @@ export type SessionPhase =
   | 'RUNNING'
   | 'WAITING_INPUT'
   | 'WAITING_GATE'
+  | 'STALLED'
   | 'COMPLETED'
   | 'FAILED'
   | 'BLOCKED'
@@ -55,6 +56,7 @@ export type SessionCommandMode =
   | 'running'
   | 'needs_input'
   | 'gate'
+  | 'stalled'
   | 'completed'
   | 'blocked'
   | 'snapshot'
@@ -103,6 +105,7 @@ export const SESSION_PHASE_LABEL: Record<SessionPhase, string> = {
   RUNNING: '执行中',
   WAITING_INPUT: '待补充',
   WAITING_GATE: '待拍板',
+  STALLED: '已停滞',
   COMPLETED: '本轮已完成',
   FAILED: '已失败',
   BLOCKED: '已拦截',
@@ -162,7 +165,7 @@ export function deriveSessionPhase(item: {
     return 'BLOCKED'
   }
   if (item.state === 'Paused') {
-    return 'STOPPED'
+    return 'STALLED'
   }
   if ((item.waitingGateCount ?? 0) > 0 && item.state !== 'Completed') {
     return 'WAITING_GATE'
@@ -174,7 +177,7 @@ export function deriveSessionPhase(item: {
 }
 
 export function applySessionHold(
-  state: { pendingInput?: unknown; sessionHold?: 'blocked' | null } | null | undefined,
+  state: { pendingInput?: unknown; sessionHold?: 'blocked' | 'stalled' | null } | null | undefined,
   computed: WorkflowRunState
 ): WorkflowRunState {
   if (!state || computed === 'Cancelled' || computed === 'Created') {
@@ -185,6 +188,9 @@ export function applySessionHold(
   }
   if (state.sessionHold === 'blocked') {
     return 'Blocked'
+  }
+  if (state.sessionHold === 'stalled' && (computed === 'Failed' || computed === 'Running')) {
+    return 'Paused'
   }
   return computed
 }
@@ -208,7 +214,13 @@ export function primaryInstruction(inputs: Record<string, string> | null | undef
 }
 
 export function sessionAcceptsNextTurn(phase: SessionPhase): boolean {
-  return phase === 'COMPLETED' || phase === 'FAILED' || phase === 'BLOCKED' || phase === 'STOPPED'
+  return (
+    phase === 'COMPLETED' ||
+    phase === 'STALLED' ||
+    phase === 'FAILED' ||
+    phase === 'BLOCKED' ||
+    phase === 'STOPPED'
+  )
 }
 
 function containsBlocked(text: string, blocked: readonly string[]): boolean {
@@ -385,6 +397,18 @@ export function sessionCommandModel(args: {
       primaryLabel: '放行推进',
       primaryAction: 'approve',
       submitAction: 'gate_reject'
+    }
+  }
+  if (args.phase === 'STALLED' || args.phase === 'BLOCKED') {
+    return {
+      mode: 'stalled',
+      phaseLabel: SESSION_PHASE_LABEL[args.phase],
+      placeholder: '可在上方选择恢复动作，或输入新指令开启下一轮...',
+      inputEnabled: true,
+      prompt: null,
+      primaryLabel: '终止本次运行',
+      primaryAction: 'stop',
+      submitAction: 'next_turn'
     }
   }
   if (args.phase === 'COMPLETED') {

@@ -11,12 +11,16 @@ import type {
   WorkflowBlueprint,
   WorkflowBlueprintDefinition,
   WorkflowBlueprintGroup,
+  WorkflowBlueprintRecoverAction,
   WorkflowCliId,
   WorkflowEffort,
   WorkflowErrorCode,
+  WorkflowExecutionSpace,
   WorkflowMode,
   WorkflowNodeDetailResult,
   WorkflowNodeRole,
+  WorkflowPlanLogStream,
+  WorkflowPlanTaskStatus,
   WorkflowPlannerModelPref,
   WorkflowRunBoardResult,
   WorkflowRunListItem,
@@ -29,6 +33,16 @@ import type { ResolvedWorkspaceBinding } from '../utils/workspace-probe'
 
 export type BlueprintNodeDrawerTab = 'live' | 'config'
 export type BlueprintAutoSaveStatus = 'idle' | 'saving' | 'saved' | 'error'
+export type RecoverBlueprintNodeArgs = {
+  runId: string
+  nodeId: string
+  action: WorkflowBlueprintRecoverAction
+  targetNodeId?: string
+  promptOverride?: string
+  syncToBlueprint?: boolean
+  comment?: string
+  clearSession?: boolean
+}
 
 export type BlueprintEmptyStageSlot = {
   index: number
@@ -41,7 +55,30 @@ export type BlueprintAiPreview = {
   instruction: string
   title: string
   rationale: string
+  executionSpace?: WorkflowExecutionSpace
   stages: BlueprintStage[]
+}
+
+export type BlueprintAiPlanLogEntry = {
+  id: string
+  stream: WorkflowPlanLogStream
+  chunk: string
+  createdAt: string
+}
+
+export type BlueprintAiPlanTaskState = {
+  blueprintId: string
+  planId: string
+  kind: 'draft' | 'adjust'
+  prompt: string
+  status: WorkflowPlanTaskStatus
+  startedAtMs: number
+  finishedAtMs: number | null
+  logs: BlueprintAiPlanLogEntry[]
+  logBytes: number
+  errorCode: WorkflowErrorCode | null
+  errorMessage: string | null
+  errorDetail: string | null
 }
 
 export type PaneId = 'primary' | 'secondary'
@@ -182,10 +219,13 @@ export type OrchestratorStoreData = {
   builtinExamplesRemoved: boolean
   blueprintsLoading: boolean
   draftBlueprint: WorkflowBlueprint | null
+  draftReturnBlueprintId: string | null
   selectedBlueprintId: string | null
-  blueprintWorkspaceBinding: ResolvedWorkspaceBinding
+  activeOrcaWorkspaceBinding: ResolvedWorkspaceBinding | null
   blueprintEmptyStagesById: Record<string, BlueprintEmptyStageSlot[]>
+  blueprintPlanTasksById: Record<string, BlueprintAiPlanTaskState>
   blueprintAiPlanning: { blueprintId: string; requestId: string; kind: 'draft' | 'adjust' } | null
+  blueprintAiPlanTask: BlueprintAiPlanTaskState | null
   blueprintAiPreview: BlueprintAiPreview | null
   blueprintAutoSaveStatus: BlueprintAutoSaveStatus
   activeBlueprintRunIdByBlueprintId: Record<string, string | null>
@@ -404,7 +444,11 @@ export type OrchestratorStore = OrchestratorStoreData & {
   selectBlueprint: (blueprintId: string) => Promise<void>
   startNewBlueprintDraft: (preferredGroupId?: string | null) => void
   discardEmptyBlueprintDraft: () => void
-  setBlueprintWorkspaceBinding: (binding: ResolvedWorkspaceBinding) => void
+  setBlueprintWorkspaceBinding: (
+    binding: ResolvedWorkspaceBinding,
+    blueprintId?: string
+  ) => Promise<boolean>
+  setActiveOrcaWorkspaceBinding: (binding: ResolvedWorkspaceBinding | null) => void
   createBlueprintGroup: (name: string, description?: string) => Promise<boolean>
   updateBlueprintGroup: (
     groupId: string,
@@ -423,7 +467,10 @@ export type OrchestratorStore = OrchestratorStoreData & {
   previewAdjustBlueprintWithAi: (blueprintId: string, instruction: string) => Promise<boolean>
   applyBlueprintAiPreview: () => Promise<boolean>
   clearBlueprintAiPreview: () => void
-  cancelBlueprintAiPlan: () => Promise<void>
+  clearBlueprintAiPlanTask: () => void
+  cancelBlueprintAiPlan: (blueprintId?: string) => Promise<void>
+  rehydrateBlueprintPlanStatuses: (blueprintId?: string) => Promise<void>
+  detachBlueprintPlanStreams: () => void
   updateBlueprintNode: (blueprintId: string, node: BlueprintNode) => Promise<boolean>
   updateBlueprintDefinition: (
     blueprintId: string,
@@ -447,7 +494,9 @@ export type OrchestratorStore = OrchestratorStoreData & {
     runId: string,
     nodeId: string,
     decision: 'approve' | 'reject',
-    comment?: string
+    comment?: string,
+    targetNodeId?: string
   ) => Promise<boolean>
+  recoverBlueprintNode: (args: RecoverBlueprintNodeArgs) => Promise<boolean>
   resetForTests: () => void
 }

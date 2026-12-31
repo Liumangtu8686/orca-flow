@@ -10,6 +10,7 @@ import type {
   WorkflowSessionSpec
 } from '../../../../shared/workflow/workflow-types'
 import type { WorkflowDb } from '../db/workflow-db'
+import { isDirectRepoRun } from '../sandbox/workspace-track'
 
 export function createInitialNodeRecord(runId: string, nodeId: string): NodeRuntimeRecord {
   return {
@@ -175,7 +176,11 @@ export async function assembleUpstreamInputs(args: {
       )
     }
 
-    if (edge.transfer.applyPatchToWorkspace && manifest.patchFilePath) {
+    if (
+      !isDirectRepoRun(args.run) &&
+      edge.transfer.applyPatchToWorkspace &&
+      manifest.patchFilePath
+    ) {
       if (manifest.patchTruncated) {
         throw new Error(`PATCH_TRUNCATED_UNAPPLIABLE: Upstream ${upNode.nodeId} patch is truncated`)
       }

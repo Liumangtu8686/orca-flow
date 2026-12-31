@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Minus, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import { AlertTriangle, Trash2 } from 'lucide-react'
 import { cn } from '@/lib/class-names'
 import type {
   BlueprintNode,
@@ -19,6 +19,7 @@ import {
   resolveModelSupportedEfforts
 } from '../../../../../shared/workflow/workflow-effort'
 import { pickDefaultAiTarget } from '../utils/blueprint-distill'
+import { NodeRejectPolicySection } from './NodeAdvancedSection'
 import { cliDisplayName, isInstalledRegisteredAiCli } from './status-helpers'
 
 type BlueprintNodeConfigFormProps = {
@@ -97,11 +98,9 @@ export function BlueprintNodeConfigForm({
   }
 
   const updateDraft = (patch: Partial<BlueprintNodeFormDraft>, immediate = false): void => {
-    setDraft((prev) => {
-      const next = { ...prev, ...patch }
-      latestDraftRef.current = next
-      return next
-    })
+    const next = { ...latestDraftRef.current, ...patch }
+    latestDraftRef.current = next
+    setDraft(next)
     dirtyRef.current = true
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current)
@@ -110,7 +109,7 @@ export function BlueprintNodeConfigForm({
     if (immediate) {
       const nextNode = buildUpdatedBlueprintNode(
         latestBaseNodeRef.current,
-        latestDraftRef.current,
+        next,
         upstreamNodeIdsRef.current
       )
       dirtyRef.current = false
@@ -328,6 +327,40 @@ export function BlueprintNodeConfigForm({
               )}
             </div>
 
+            {stageIndex > 0 ? (
+              <div className="flex flex-col gap-1.5 rounded-xl border border-white/[0.08] bg-[#141416] px-3 py-2.5">
+                <div className="text-xs font-medium text-[#F4F4F5]">会话记忆</div>
+                <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-white/[0.08] bg-[#0B0B0D] p-1">
+                  {(
+                    [
+                      { id: 'continue_track', label: '沿用主会话' },
+                      { id: 'fresh', label: '新开独立对话' }
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-testid={`node-config-continuity-${opt.id}`}
+                      onClick={() => updateDraft({ aiSessionContinuity: opt.id }, true)}
+                      className={cn(
+                        'rounded-md py-1 text-[11px] font-medium transition-colors',
+                        draft.aiSessionContinuity === opt.id
+                          ? 'bg-[#172836] text-[#7DD3FC]'
+                          : 'text-[#71717A] hover:text-[#D4D4D8]'
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="text-[11px] text-[#71717A]">
+                  {draft.aiSessionContinuity === 'continue_track'
+                    ? '接续前序同模型对话记忆，沿着当前轨道继续推进'
+                    : '开启干净上下文独立执行，适合跨模型盲审或方案对比'}
+                </div>
+              </div>
+            ) : null}
+
             <div className="flex items-center justify-between rounded-xl border border-white/[0.08] bg-[#141416] px-3 py-2.5">
               <div>
                 <div className="text-xs font-medium text-[#F4F4F5]">只读审阅模式</div>
@@ -398,62 +431,15 @@ export function BlueprintNodeConfigForm({
           </label>
         ) : null}
 
-        {upstreamNodes.length > 0 ? (
-          <div className="flex flex-col gap-2.5 rounded-xl border border-white/[0.1] bg-[#141416] p-3">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-[#D4D4D8]">
-              <RotateCcw size={12} className="text-[#A1A1AA]" aria-hidden />
-              <span>不通过退回规则</span>
-            </div>
-            <label className="flex flex-col gap-1">
-              <span className="text-[11px] text-[#A1A1AA]">退回目标节点</span>
-              <select
-                data-testid="node-config-reject-target-select"
-                value={upstreamNodeIds.has(draft.rejectTarget) ? draft.rejectTarget : ''}
-                onChange={(e) => updateDraft({ rejectTarget: e.target.value }, true)}
-                className="h-8 rounded-lg border border-white/[0.1] bg-[#0B0B0D] px-2.5 text-xs text-[#F4F4F5] focus:border-[#38BDF8]/60 focus:outline-none"
-              >
-                <option value="">不退回</option>
-                {upstreamNodes.map((u) => (
-                  <option key={u.nodeId} value={u.nodeId}>
-                    退回至：{u.title}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            {draft.rejectTarget ? (
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] text-[#A1A1AA]">最多退回次数</span>
-                <div className="inline-flex items-center gap-2 rounded-lg border border-white/[0.1] bg-[#0B0B0D] px-1.5 py-0.5">
-                  <button
-                    type="button"
-                    aria-label="减少最大退回次数"
-                    onClick={() => updateDraft({ maxLoops: Math.max(1, draft.maxLoops - 1) }, true)}
-                    className="rounded p-1 text-[#A1A1AA] hover:bg-white/[0.08] hover:text-[#F4F4F5]"
-                  >
-                    <Minus size={11} />
-                  </button>
-                  <span
-                    data-testid="node-config-max-loops-value"
-                    className="min-w-6 text-center font-mono text-xs text-[#F4F4F5]"
-                  >
-                    {draft.maxLoops}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label="增加最大退回次数"
-                    onClick={() =>
-                      updateDraft({ maxLoops: Math.min(10, draft.maxLoops + 1) }, true)
-                    }
-                    className="rounded p-1 text-[#A1A1AA] hover:bg-white/[0.08] hover:text-[#F4F4F5]"
-                  >
-                    <Plus size={11} />
-                  </button>
-                </div>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
+        <NodeRejectPolicySection
+          upstreamNodes={upstreamNodes}
+          rejectTarget={draft.rejectTarget}
+          maxLoops={draft.maxLoops}
+          showMaxLoops={draft.nodeKind !== 'human_gate'}
+          onSelectStall={() => updateDraft({ rejectTarget: '' }, true)}
+          onSelectRollback={(targetNodeId) => updateDraft({ rejectTarget: targetNodeId }, true)}
+          onChangeMaxLoops={(next) => updateDraft({ maxLoops: next }, true)}
+        />
       </div>
 
       <div className="flex items-center justify-between gap-2 border-t border-white/[0.08] pt-3">

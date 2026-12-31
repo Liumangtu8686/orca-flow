@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type {
   CliRadarEntry,
   WorkflowCliListResult,
+  WorkflowDraftPlanResult,
   WorkflowSkillSummary
 } from '../../../../../shared/workflow/workflow-types'
 import { normalizeWorkflowSessionSpec } from '../../../../../shared/workflow/workflow-validation'
@@ -113,7 +114,9 @@ describe('Phase 4B Planner prefs, incremental replan, and skill sanitization', (
         effort: 'high'
       })
       expect(saved.ok).toBe(true)
-      if (!saved.ok) return
+      if (!saved.ok) {
+        return
+      }
       expect(saved.data.effective).toEqual({
         cliId: 'kiro',
         model: 'claude-sonnet-4.5',
@@ -250,7 +253,7 @@ describe('Phase 4B Planner prefs, incremental replan, and skill sanitization', (
       const skillsBridge = new WorkflowSkillsBridge(undefined, async () => skills)
       const planner = new WorkflowDraftPlanner(fakeAdapters, fakeRadar, db, skillsBridge)
 
-      const res = await planner.generate({
+      const started = planner.start({
         prompt: '在中间加一个命令节点跑单测',
         workspacePolicy: 'isolated_worktree',
         preferredCliId: 'codex',
@@ -261,8 +264,31 @@ describe('Phase 4B Planner prefs, incremental replan, and skill sanitization', (
         quotaHints: { codex: '5h剩余15%' }
       })
 
-      expect(res.ok).toBe(true)
-      if (!res.ok) return
+      expect(started.ok).toBe(true)
+      if (!started.ok) {
+        return
+      }
+
+      const planResult = await new Promise<WorkflowDraftPlanResult>((resolve, reject) => {
+        const unsub = planner.subscribe(started.data.planId, 0, true, (evt) => {
+          if (evt.type !== 'plan.status_changed') {
+            return
+          }
+          const payload = evt.payload as {
+            status?: string
+            result?: WorkflowDraftPlanResult
+            errorMessage?: string
+          }
+          if (payload.status === 'succeeded' && payload.result) {
+            unsub()
+            resolve(payload.result)
+          } else if (payload.status === 'failed' || payload.status === 'cancelled') {
+            unsub()
+            reject(new Error(payload.errorMessage ?? payload.status))
+          }
+        })
+      })
+
       expect(capturedRequests).toHaveLength(1)
       expect(capturedRequests[0].cliId).toBe('codex')
       expect(capturedRequests[0].model).toBe('gpt-6-mini')
@@ -273,15 +299,15 @@ describe('Phase 4B Planner prefs, incremental replan, and skill sanitization', (
       expect(capturedRequests[0].promptText).toContain('quota=5h剩余15%')
       expect(capturedRequests[0].promptText).toContain('code-review-and-quality')
 
-      expect(res.data.plannerModel).toBe('gpt-6-mini')
-      expect(res.data.plannerEffort).toBe('low')
+      expect(planResult.plannerModel).toBe('gpt-6-mini')
+      expect(planResult.plannerEffort).toBe('low')
       // Hallucinated skill filtered out; valid skill preserved
-      expect(res.data.stages[0].nodes[0].pinnedSkills).toEqual(['code-review-and-quality'])
+      expect(planResult.stages[0].nodes[0].pinnedSkills).toEqual(['code-review-and-quality'])
       // Shell node sanitized away from readonly_base
-      expect(res.data.stages[1].nodes[0].workspacePolicy).toBe('isolated_worktree')
-      expect(res.data.stages[1].edgeTransferMode).toBe('inherit_patch')
+      expect(planResult.stages[1].nodes[0].workspacePolicy).toBe('isolated_worktree')
+      expect(planResult.stages[1].edgeTransferMode).toBe('inherit_patch')
       // Readonly review node defaults to mcpPolicy='disabled'
-      expect(res.data.stages[2].nodes[0].mcpPolicy).toBe('disabled')
+      expect(planResult.stages[2].nodes[0].mcpPolicy).toBe('disabled')
     } finally {
       db.close()
     }
@@ -331,7 +357,9 @@ describe('Phase 4B Planner prefs, incremental replan, and skill sanitization', (
       { workspacePolicy: 'isolated_worktree', onlineClis: [codex, kiro], fallbackTitle: '测试' }
     )
     expect(parsed.ok).toBe(true)
-    if (!parsed.ok) return
+    if (!parsed.ok) {
+      return
+    }
     expect(parsed.stages[1].nodes[0].cliId).toBe('kiro')
     expect(parsed.stages[1].nodes[0].mcpPolicy).toBe('disabled')
   })
@@ -519,7 +547,9 @@ describe('Phase 4B MCP policy defaults, CLI isolation args, and Relay cleanup', 
         ]
       })
       expect(saved.ok).toBe(true)
-      if (!saved.ok) return
+      if (!saved.ok) {
+        return
+      }
       const [aiNode, shellNode] = saved.data.template.stages[0].nodes
       expect(aiNode.mcpPolicy).toBe('disabled')
       expect(aiNode.pinnedSkills).toEqual(['code-review-and-quality', 'tdd'])

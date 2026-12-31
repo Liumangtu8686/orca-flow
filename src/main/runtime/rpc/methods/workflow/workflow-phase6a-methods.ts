@@ -11,6 +11,7 @@ import {
   WorkflowBlueprintRestoreBuiltinsParams,
   WorkflowBlueprintRunParams,
   WorkflowBlueprintListRunsParams,
+  WorkflowBlueprintRecoverParams,
   WorkflowGateDecideParams,
   WorkflowRunSetPinnedParams
 } from '#shared/rpc-contract/workflow/workflow-phase6a-params'
@@ -114,6 +115,16 @@ export const WORKFLOW_PHASE6A_METHODS = [
         ...params,
         scope: 'blueprint'
       })
+  }),
+  defineMethod({
+    ...access,
+    name: 'workflow.blueprint.recover',
+    params: WorkflowBlueprintRecoverParams,
+    handler: async (params, ctx) =>
+      (await ctx.runtime.parts.workflow.getWorkflowControl()).blueprints.recoverNode(
+        params,
+        ctx.caller?.kind ?? 'local'
+      )
   }),
   defineMethod({
     ...access,
